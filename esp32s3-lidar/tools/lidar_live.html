@@ -1,0 +1,873 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LiDAR Live</title>
+<style>
+  :root {
+    --bg: #0e1116; --panel: #161b22; --panel2: #1d2430; --line: #2a3340; --text: #e6edf3; --dim: #8b98a8;
+    --a: #ff9a3c; --b: #4da3ff; --ok: #3fb950; --warn: #d29922; --bad: #f85149; --accent: #58a6ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-variant-numeric: tabular-nums; }
+  header { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 15px; margin: 0 8px 0 0; font-weight: 600; letter-spacing: .02em; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--bad); display: inline-block; }
+  .dot.on { background: var(--ok); }
+  button, input, select { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; }
+  input[type=number], input[type=text], select { padding: 4px 8px; min-width: 0; }
+  button { cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: #1f6feb; border-color: #1f6feb; }
+  button.danger { border-color: #7d2b2b; }
+  button.small { padding: 3px 8px; font-size: 12px; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 12px; padding: 12px; height: calc(100% - 55px); min-height: 640px; }
+  .left { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; }
+  .view { display: flex; flex-direction: column; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; flex: 1; min-height: 300px; }
+  .bar { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .tabs button { border-radius: 0; margin: 0; }
+  .tabs button:first-child { border-radius: 6px 0 0 6px; } .tabs button:last-child { border-radius: 0 6px 6px 0; }
+  .tabs button.active { background: #1f6feb; border-color: #1f6feb; }
+  .bar label, .lbl { color: var(--dim); font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
+  input[type=range] { padding: 0; accent-color: var(--accent); }
+  .bar input[type=range] { width: 100px; }
+  #canvasWrap { position: relative; flex: 1; min-height: 200px; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #legend { position: absolute; left: 10px; bottom: 8px; font-size: 12px; color: var(--dim); pointer-events: none; }
+  #legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin: 0 4px 0 10px; }
+  #hint { position: absolute; right: 10px; bottom: 8px; font-size: 12px; color: var(--dim); pointer-events: none; }
+  #flat { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); display: none; background: #3a1f1f; border: 1px solid #7d2b2b; color: #ffb4ae; padding: 6px 12px; border-radius: 8px; font-size: 12.5px; max-width: 90%; text-align: center; }
+  .bottom { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; height: 300px; display: flex; flex-direction: column; overflow: hidden; }
+  .bottom .body { padding: 10px; overflow: auto; flex: 1; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .tile { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+  .tile .k { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .05em; }
+  .tile .v { font-size: 18px; font-weight: 600; }
+  .tile .u { font-size: 11px; color: var(--dim); margin-left: 3px; font-weight: 400; }
+  table { border-collapse: collapse; font-size: 12px; white-space: nowrap; }
+  th, td { padding: 3px 8px; border-bottom: 1px solid var(--line); text-align: right; }
+  th { position: sticky; top: 0; background: var(--panel2); color: var(--dim); font-weight: 600; }
+  td:last-child, th:last-child { text-align: left; }
+  aside { display: flex; flex-direction: column; gap: 10px; overflow-y: auto; min-height: 0; padding-right: 2px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  .card h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); margin: 0 0 8px; font-weight: 600; }
+  .big { font-size: 34px; font-weight: 600; line-height: 1; }
+  .big small { font-size: 13px; color: var(--dim); font-weight: 400; margin-left: 4px; }
+  .row { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
+  .row span:first-child { color: var(--dim); }
+  .row span { white-space: nowrap; }
+  .sens .row { font-size: 12.5px; }
+  .badge { font-size: 11px; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--line); }
+  .badge.ok { color: var(--ok); border-color: #1f5f2c; } .badge.warn { color: var(--warn); border-color: #6b4f10; } .badge.bad { color: var(--bad); border-color: #7d2b2b; }
+  .meter { height: 6px; background: var(--panel2); border-radius: 3px; overflow: hidden; margin: 6px 0; }
+  .meter > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .grid2 { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; align-items: center; }
+  .grid2 input[type=number], .grid2 select { width: 100%; }
+  .sens { border-left: 3px solid var(--a); padding-left: 8px; } .sens.b { border-left-color: var(--b); }
+  .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .inline { display: flex; gap: 6px; margin-top: 8px; align-items: center; } .inline input[type=text] { flex: 1; min-width: 0; }
+  .slider { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+  .slider input[type=range] { flex: 1; }
+  .slider .val { min-width: 62px; text-align: right; font-weight: 600; }
+  .note { color: var(--dim); font-size: 12px; margin-top: 6px; }
+  #log { height: 140px; overflow-y: auto; background: #0a0d12; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font-size: 12px; color: #b6c2cf; white-space: pre-wrap; word-break: break-all; }
+  #msg { color: var(--dim); font-size: 12px; margin-left: auto; }
+  .progress { height: 8px; background: var(--panel2); border-radius: 4px; overflow: hidden; margin-top: 8px; }
+  .progress > div { height: 100%; width: 0; background: var(--ok); }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; height: auto; } .view { min-height: 420px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>LiDAR Live</h1>
+  <span class="dot" id="dot"></span><span id="connText" class="mono" style="color:var(--dim)">not connected</span>
+  <button class="primary" id="btnConnect">Connect board</button>
+  <button id="btnDemo">Demo (no hardware)</button>
+  <span id="msg"></span>
+</header>
+<main>
+  <div class="left">
+    <section class="view">
+      <div class="bar">
+        <div class="tabs"><button data-view="top" class="active">Top</button><button data-view="side">Side</button><button data-view="3d">3D</button></div>
+        <label>Persistence <input type="range" id="persist" min="1" max="31" value="8"><span id="persistV" class="mono">8 s</span></label>
+        <label>Range <input type="range" id="maxr" min="1" max="6" step="0.5" value="3.5"><span id="maxrV" class="mono">3.5 m</span></label>
+        <label>Dot <input type="range" id="dotsz" min="2" max="9" value="4"></label>
+        <label>Color <select id="colorMode"><option value="sensor">sensor</option><option value="height">height (Z)</option><option value="range">range</option><option value="signal">signal</option></select></label>
+        <label><input type="checkbox" id="showFov" checked> FoV cones</label>
+        <button id="btnClear" class="small">Clear</button>
+      </div>
+      <div id="canvasWrap">
+        <canvas id="cv"></canvas>
+        <div id="flat"></div>
+        <div id="legend"></div>
+        <div id="hint">3D: drag to rotate, wheel to zoom</div>
+      </div>
+    </section>
+    <section class="bottom">
+      <div class="bar">
+        <div class="tabs"><button data-bt="metrics" class="active">Metrics</button><button data-bt="sheet">Datasheet</button><button data-bt="auto">Auto test</button></div>
+        <span id="btInfo" class="lbl"></span>
+      </div>
+      <div class="body" id="bt-metrics">
+        <div class="inline" style="margin:0 0 8px">
+          <label class="lbl">Window <select id="mWin"><option value="2">2 s</option><option value="5" selected>5 s</option><option value="10">10 s</option><option value="20">20 s</option></select></label>
+          <input type="text" id="rowNote" placeholder="note for this datasheet row (target, surface, lighting ...)" class="mono">
+          <button id="btnAddRow" class="primary small">Add to datasheet</button>
+        </div>
+        <div class="tiles" id="tiles"></div>
+        <div class="note">Range σ is the spread of the last 100 range readings per sensor. It only measures sensor noise if the scene is static (rotor stopped, <span class="mono">motor off</span>, aimed at a flat wall). Pitch and gap are per elevation layer.</div>
+      </div>
+      <div class="body" id="bt-sheet" hidden>
+        <div class="inline" style="margin:0 0 8px"><button id="btnCsv" class="small">Download CSV</button><button id="btnRowsClear" class="small danger">Clear table</button><span class="lbl" id="rowCount"></span></div>
+        <div id="sheetWrap"></div>
+      </div>
+      <div class="body" id="bt-auto" hidden>
+        <div class="grid2" style="max-width:640px">
+          <span class="lbl">RPM list</span><input type="text" id="mxRpm" value="30,60,100,150" class="mono">
+          <span class="lbl">Modes</span><span class="lbl"><label><input type="checkbox" id="mxShort"> short</label> <label><input type="checkbox" id="mxMedium" checked> medium</label> <label><input type="checkbox" id="mxLong"> long</label></span>
+          <span class="lbl">Budget list (ms)</span><input type="text" id="mxBudget" value="20,33,50" class="mono">
+          <span class="lbl">Measure per run (s)</span><input type="number" id="mxHold" value="10" min="2" max="120">
+          <span class="lbl">Max wait to settle (s)</span><input type="number" id="mxSettle" value="15" min="2" max="120">
+        </div>
+        <div class="btns"><button id="btnMxRun" class="primary">Run matrix</button><button id="btnMxStop" class="danger" disabled>Stop</button><span class="lbl" id="mxInfo"></span></div>
+        <div class="progress"><div id="mxBar"></div></div>
+        <div class="note">Every combination of RPM, mode and budget (period = budget) runs at the <b>current fixed elevation</b> (it sends <span class="mono">sweep off</span> first). Each run waits for the rotor to lock at the target RPM and the sensor to report the new setting, then measures and appends one datasheet row. Budgets below 20 ms (short) or 33 ms (medium/long) are skipped.</div>
+      </div>
+    </section>
+  </div>
+  <aside>
+    <div class="card">
+      <h2>Rotor and motor</h2>
+      <div style="display:flex;justify-content:space-between;align-items:flex-end">
+        <div class="big mono"><span id="rpm">--</span><small>RPM</small></div>
+        <div><span class="badge" id="lock">no lock</span> <span class="badge" id="mstate">--</span></div>
+      </div>
+      <div class="meter"><div id="dutyBar"></div></div>
+      <div class="slider"><span class="lbl">Target</span><input type="range" id="rpmSlider" min="20" max="250" step="1" value="100" aria-label="target rpm"><span class="val mono" id="rpmVal">100</span></div>
+      <div class="note" style="margin-top:2px">20 to 250 RPM (firmware limits). The N20 is rated 200 RPM unloaded at 6 V, so the top of the range may not be reached.</div>
+      <div class="row"><span>PWM duty</span><span class="mono" id="duty">--</span></div>
+      <div class="row"><span>Pulses / revolutions</span><span class="mono" id="pulses">--</span></div>
+      <div class="row"><span>Reed interrupts / loop max</span><span class="mono" id="reed">--</span></div>
+      <div class="btns"><button id="btnMotorOn">Motor on</button><button id="btnMotorOff" class="danger">Motor off</button></div>
+    </div>
+    <div class="card">
+      <h2>ToF sensors</h2>
+      <div class="two">
+        <div class="sens"><b>A</b> <span class="badge" id="sA">--</span>
+          <div class="big mono" style="font-size:24px;margin:6px 0"><span id="dA">--</span><small>mm</small></div>
+          <div class="row"><span>signal</span><span class="mono" id="sigA">--</span></div>
+          <div class="row"><span>ambient</span><span class="mono" id="ambA">--</span></div>
+          <div class="row"><span>az/el</span><span class="mono" id="aeA">--</span></div></div>
+        <div class="sens b"><b>B</b> <span class="badge" id="sB">--</span>
+          <div class="big mono" style="font-size:24px;margin:6px 0"><span id="dB">--</span><small>mm</small></div>
+          <div class="row"><span>signal</span><span class="mono" id="sigB">--</span></div>
+          <div class="row"><span>ambient</span><span class="mono" id="ambB">--</span></div>
+          <div class="row"><span>az/el</span><span class="mono" id="aeB">--</span></div></div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>ToF settings (both sensors, full 27° FoV)</h2>
+      <div class="grid2">
+        <span class="lbl">Distance mode</span><select id="tfMode"><option value="short">Short (to ~1.3 m)</option><option value="medium" selected>Medium (to ~2.9 m)</option><option value="long">Long (to ~3.6 m)</option></select>
+        <span class="lbl">Timing budget ms</span><input type="number" id="tfBudget" value="33" min="20" max="500" step="1">
+        <span class="lbl">Period ms</span><span class="lbl"><input type="number" id="tfPeriod" value="33" min="20" max="1000" step="1" style="width:80px"> <label><input type="checkbox" id="tfSame" checked> = budget</label></span>
+        <span class="lbl">Valid range mm</span><span class="lbl"><input type="number" id="flMin" value="40" min="0" max="3999" style="width:70px"> to <input type="number" id="flMax" value="3600" min="1" max="4000" style="width:70px"></span>
+        <span class="lbl">Min signal Mcps</span><input type="number" id="flSig" value="0" min="0" step="0.1">
+      </div>
+      <div class="btns"><button id="btnTof" class="primary">Apply ToF</button><button id="btnFilter">Apply range filter</button>
+        <button class="small" data-preset="short,20">Fast</button><button class="small" data-preset="medium,33">Balanced</button><button class="small" data-preset="long,50">Reach</button></div>
+      <div class="note">Rate per sensor is about 1000 / period. Minimum budget 20 ms (short) or 33 ms (medium/long); the period must be at least the budget. Changes are refused while a scan or sweep is running. <span id="tfActive" class="mono"></span></div>
+    </div>
+    <div class="card">
+      <h2>Elevation (3D)</h2>
+      <div class="slider"><span class="lbl">Hold</span><input type="range" id="elSlider" min="-45" max="45" step="1" value="0"><span class="val mono" id="elVal">0°</span></div>
+      <div class="grid2" style="margin-top:8px">
+        <span class="lbl">Sweep from / to °</span><span class="lbl"><input type="number" id="swMin" value="-12" min="-45" max="45" style="width:68px"> <input type="number" id="swMax" value="12" min="-45" max="45" style="width:68px"></span>
+        <span class="lbl">Steps (1..16)</span><input type="number" id="swN" value="3" min="1" max="16">
+        <span class="lbl">Revs per step</span><input type="number" id="swDwell" value="2" min="1" max="50">
+        <span class="lbl">Servo settle ms</span><input type="number" id="swSettle" value="200" min="0" max="5000">
+      </div>
+      <div class="btns"><button id="btnSweepApply">Apply sweep settings</button>
+        <label class="lbl"><input type="checkbox" id="swLoop"> Continuous 3D sweep</label></div>
+      <div class="row" style="margin-top:6px"><span>Commanded elevation A / B</span><span class="mono" id="axisAB">--</span></div>
+      <div class="note">Elevation only changes if servos are wired and powered. The firmware commands the angle but cannot measure it. Watch Side view.</div>
+    </div>
+    <div class="card">
+      <h2>Scan and export</h2>
+      <div class="row"><span>State</span><span class="mono" id="scanState">--</span></div>
+      <div class="row"><span>Elevation step</span><span class="mono" id="step">--</span></div>
+      <div class="row"><span>Stored points (valid)</span><span class="mono" id="cloud">--</span></div>
+      <div class="row"><span>Live points shown / rate</span><span class="mono" id="live">0</span></div>
+      <div class="row"><span>Heading flip</span><span class="mono" id="flip">--</span></div>
+      <div class="btns"><button class="primary" id="btnScan">Start one scan</button><button id="btnStop">Stop</button><button id="btnFlip">Flip 180°</button></div>
+      <div class="btns"><button id="btnExport">Download scan (from board)</button><button id="btnSave">Save live view as PLY</button></div>
+    </div>
+    <div class="card">
+      <h2>Console</h2>
+      <div id="log" class="mono"></div>
+      <div class="inline"><input id="cmd" type="text" class="mono" placeholder="type a command, e.g. help" autocomplete="off"><button id="btnSend">Send</button></div>
+    </div>
+  </aside>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const COLORS = { 0: [255, 154, 60], 1: [77, 163, 255] };
+const RS = { 0: "OK", 1: "SIGMA", 2: "SIGNAL", 3: "MINCLIP", 4: "OOB", 5: "HW", 6: "NOWRAP", 7: "WRAP", 9: "XTALK", 10: "SYNC", 13: "MINRNG", 255: "NONE" };
+const MODES = ["short", "medium", "long"];
+const MIN_BUDGET = { short: 20, medium: 33, long: 33 };
+const MAX_PTS = 20000;
+const S = {
+  pts: [], last: [null, null], view: "top", yaw: -0.7, pitch: 0.6, zoom: 1,
+  port: null, writer: null, demo: false, cap: null, rate: 0, rateN: 0, rateT: performance.now(), connected: false,
+  st: null, hist: [], rows: [], firstStatus: true, mx: null, lastUserRpm: 0,
+};
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const mean = a => a.reduce((x, y) => x + y, 0) / (a.length || 1);
+const fx = (v, d) => (Number.isFinite(v) ? v.toFixed(d) : "--");
+
+/* ---------------------------------------------------------------- log + status helpers */
+function log(t) {
+  const el = $("log");
+  const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
+  el.textContent += t + "\n";
+  if (el.textContent.length > 20000) el.textContent = el.textContent.slice(-12000);
+  if (atEnd) el.scrollTop = el.scrollHeight;
+}
+const CTRL = ["btnMotorOn", "btnMotorOff", "btnScan", "btnStop", "btnFlip", "btnExport", "btnSend", "btnTof", "btnFilter", "btnSweepApply", "rpmSlider", "elSlider", "swLoop"];
+function setConn(on, text) {
+  S.connected = on;
+  $("dot").classList.toggle("on", on);
+  $("connText").textContent = text;
+  for (const id of CTRL) $(id).disabled = !on;
+  $("btnMxRun").disabled = !on;
+  $("btnConnect").textContent = S.port ? "Disconnect" : "Connect board";
+  $("btnDemo").textContent = S.demo ? "Stop demo" : "Demo (no hardware)";
+}
+function flash(t) { $("msg").textContent = t; clearTimeout(flash.t); flash.t = setTimeout(() => ($("msg").textContent = ""), 7000); }
+function badge(el, text, cls) { el.textContent = text; el.className = "badge " + (cls || ""); }
+
+/* ---------------------------------------------------------------- line protocol */
+function handleLine(line) {
+  line = line.replace(/\r$/, "");
+  if (S.cap) {
+    if (line.startsWith("@@CLOUD_END")) finishCapture();
+    else S.cap.lines.push(line);
+    return;
+  }
+  if (line.startsWith("@@CLOUD_BEGIN")) {
+    const kv = {};
+    for (const p of line.split(/\s+/).slice(1)) { const i = p.indexOf("="); if (i > 0) kv[p.slice(0, i)] = p.slice(i + 1); }
+    S.cap = { fmt: kv.format || "ply", n: +kv.points || 0, id: kv.scan || "0", lines: [] };
+    flash("receiving " + S.cap.fmt + " (" + S.cap.n + " points) ...");
+    return;
+  }
+  if (line.startsWith("@P,")) return handlePoint(line);
+  if (line.startsWith("@S,")) return handleStatus(line);
+  if (line.length) log(line);
+}
+
+function handlePoint(line) {
+  const f = line.split(",");
+  if (f.length < 12) return;
+  const p = { t: performance.now(), tms: +f[1], x: +f[2], y: +f[3], z: +f[4], s: +f[5] & 1, r: +f[6], sig: +f[7], amb: +f[8], step: +f[9], az: +f[10], el: +f[11] };
+  if (!isFinite(p.x + p.y + p.z)) return;
+  S.pts.push(p);
+  if (S.pts.length > MAX_PTS) S.pts.splice(0, S.pts.length - MAX_PTS);
+  S.last[p.s] = p;
+  S.rateN++;
+}
+
+function parseStatus(f) {
+  const n = i => parseFloat(f[i]);
+  const tof = b => ({ on: f[b] === "1", r: n(b + 1), status: n(b + 2), sig: n(b + 3), amb: n(b + 4), az: f[b + 5], el: f[b + 6], samples: n(b + 7), valid: n(b + 8) });
+  const st = {
+    ta: performance.now(), t: n(1), rpm: n(2), target: n(3), duty: n(4), pulses: f[5], revs: f[6], lock: f[7] === "1", motor: f[8],
+    manual: f[9] === "1", flip: f[10] === "1", scan: f[11], step: n(12), nSteps: n(13), cloud: f[14], cap: f[15], cloudValid: f[16],
+    reedIsr: f[17], loopMax: f[18], A: tof(19), B: tof(28), hasCfg: f.length >= 48,
+  };
+  if (st.hasCfg) Object.assign(st, { mode: n(37), budget: n(38), period: n(39), dwell: n(40), settle: n(41), minSig: n(42), minR: n(43), maxR: n(44), sweep: f[45] === "1", axis: [n(46), n(47)] });
+  return st;
+}
+
+function handleStatus(line) {
+  const f = line.split(",");
+  if (f.length < 37) return;
+  const st = parseStatus(f);
+  S.st = st;
+  S.hist.push(st);
+  if (S.hist.length > 800) S.hist.splice(0, S.hist.length - 800);
+
+  $("rpm").textContent = st.rpm.toFixed(1);
+  $("duty").textContent = st.duty.toFixed(1) + " %" + (st.manual ? " (manual)" : "");
+  $("dutyBar").style.width = Math.max(0, Math.min(100, st.duty)) + "%";
+  $("pulses").textContent = st.pulses + " / " + st.revs;
+  $("reed").textContent = st.reedIsr + " / " + st.loopMax + " µs";
+  badge($("lock"), st.lock ? "locked" : "no lock", st.lock ? "ok" : "warn");
+  badge($("mstate"), st.motor, st.motor === "RUN" ? "ok" : st.motor === "FAULT" ? "bad" : "warn");
+  $("scanState").textContent = st.scan;
+  $("step").textContent = (st.step > 0 ? st.step : "-") + " / " + st.nSteps;
+  $("cloud").textContent = st.cloud + " / " + st.cap + " (" + st.cloudValid + ")";
+  $("flip").textContent = st.flip ? "ON" : "off";
+  [["A", st.A], ["B", st.B]].forEach(([k, t]) => {
+    badge($("s" + k), t.on ? (RS[t.status] || "?") : "OFFLINE", !t.on ? "bad" : t.status === 0 ? "ok" : "warn");
+    $("d" + k).textContent = t.on ? t.r : "--";
+    $("sig" + k).textContent = t.on ? t.sig.toFixed(2) + " Mcps" : "--";
+    $("amb" + k).textContent = t.on ? t.amb.toFixed(2) + " Mcps" : "--";
+    $("ae" + k).textContent = t.az === "-" ? "-- / --" : t.az + "° / " + t.el + "°";
+  });
+  // keep the target slider in step with the board unless the user is dragging it
+  if (performance.now() - S.lastUserRpm > 2000) { $("rpmSlider").value = Math.round(st.target); $("rpmVal").textContent = Math.round(st.target); }
+  if (st.hasCfg) {
+    $("tfActive").textContent = "Active: " + MODES[st.mode] + ", " + st.budget + " ms / " + st.period + " ms, filter " + st.minR + "-" + st.maxR + " mm, min signal " + st.minSig;
+    $("axisAB").textContent = st.axis[0].toFixed(1) + "° / " + st.axis[1].toFixed(1) + "°";
+    $("swLoop").checked = st.sweep;
+    if (S.firstStatus) {  // fill the inputs once from the board
+      S.firstStatus = false;
+      $("tfMode").value = MODES[st.mode]; $("tfBudget").value = st.budget; $("tfPeriod").value = st.period;
+      $("flMin").value = st.minR; $("flMax").value = st.maxR; $("flSig").value = st.minSig;
+      $("swDwell").value = st.dwell; $("swSettle").value = st.settle;
+    }
+  } else if (S.firstStatus) {
+    S.firstStatus = false;
+    flash("Board firmware has no runtime controls yet. Re-flash the updated firmware.");
+  }
+}
+
+/* ---------------------------------------------------------------- downloads */
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type: type || "text/plain" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+const stamp = () => new Date().toISOString().replace(/[-:]/g, "").slice(0, 15);
+function finishCapture() {
+  const c = S.cap; S.cap = null;
+  const body = c.lines;
+  const hdr = c.fmt === "ply" ? body.findIndex(l => l.trim() === "end_header") + 1 : 1;
+  const got = body.length - hdr;
+  const name = "scan_" + c.id + "_" + stamp() + "." + c.fmt;
+  download(name, body.join("\n") + "\n");
+  flash("saved " + name + " (" + got + " points" + (got === c.n ? "" : ", expected " + c.n) + ")");
+  log("[gui] saved " + name + " (" + got + " points)");
+}
+function saveLivePly() {
+  const pts = S.pts;
+  if (!pts.length) return flash("no live points yet");
+  const L = ["ply", "format ascii 1.0", "comment live view export, vehicle frame X forward Y left Z up, metres",
+    "comment sensor 0=A (orange) 1=B (blue); each point is the centre of a 27 deg FoV",
+    "element vertex " + pts.length, "property float x", "property float y", "property float z",
+    "property uchar red", "property uchar green", "property uchar blue", "property uchar sensor",
+    "property ushort range_mm", "property float signal_mcps", "property float ambient_mcps",
+    "property float azimuth_deg", "property float elevation_deg", "property uchar step", "property float t_s", "end_header"];
+  for (const p of pts) {
+    const c = COLORS[p.s];
+    L.push([p.x.toFixed(4), p.y.toFixed(4), p.z.toFixed(4), c[0], c[1], c[2], p.s, p.r, p.sig.toFixed(2), p.amb.toFixed(2),
+      p.az.toFixed(1), p.el.toFixed(1), p.step, (p.tms / 1000).toFixed(3)].join(" "));
+  }
+  const name = "live_" + stamp() + ".ply";
+  download(name, L.join("\n") + "\n");
+  flash("saved " + name + " (" + pts.length + " points)");
+}
+
+/* ---------------------------------------------------------------- serial */
+async function send(cmd) {
+  if (S.demo) { log("> " + cmd); Sim.cmd(cmd); return; }
+  if (!S.writer) return;
+  log("> " + cmd);
+  await S.writer.write(new TextEncoder().encode(cmd + "\n"));
+}
+async function connect() {
+  if (!("serial" in navigator)) { flash("Web Serial needs Chrome or Edge on a desktop. Use Demo to preview."); return; }
+  try {
+    stopDemo();
+    S.port = await navigator.serial.requestPort();
+    await S.port.open({ baudRate: 115200 });
+    try { await S.port.setSignals({ dataTerminalReady: false, requestToSend: false }); } catch (e) { /* not supported everywhere */ }
+    S.writer = S.port.writable.getWriter();
+    S.firstStatus = true;
+    setConn(true, "connected (USB serial)");
+    readLoop(S.port);
+    setTimeout(() => send("monitor off"), 300);
+    setTimeout(() => send("stream on"), 500);
+  } catch (e) {
+    S.port = null; S.writer = null;
+    setConn(false, "not connected");
+    flash("connect failed: " + (e && e.message ? e.message : e));
+  }
+}
+async function readLoop(port) {
+  const dec = new TextDecoder();
+  let buf = "";
+  try {
+    const reader = port.readable.getReader();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) { handleLine(buf.slice(0, i)); buf = buf.slice(i + 1); }
+      if (buf.length > 4096 && !S.cap) buf = "";
+    }
+    reader.releaseLock();
+  } catch (e) { log("[gui] read error: " + e.message); }
+  if (S.port === port) await disconnect(true);
+}
+async function disconnect(lost) {
+  const port = S.port;
+  stopMatrix();
+  try { if (!lost && S.writer) { await S.writer.write(new TextEncoder().encode("stream off\nmonitor on\n")); } } catch (e) {}
+  try { S.writer && S.writer.releaseLock(); } catch (e) {}
+  try { port && (await port.close()); } catch (e) {}
+  S.port = null; S.writer = null; S.cap = null;
+  setConn(false, lost ? "connection lost" : "not connected");
+}
+
+/* ---------------------------------------------------------------- demo: a simulated device that speaks the firmware's protocol */
+const Sim = {
+  timer: null, t: 0, rpm: 0, target: 100, motorOn: true, angle: 0, revs: 0, pulses: 0, runT: 0,
+  mode: 1, budget: 33, period: 33, dwell: 2, settle: 200, minSig: 0, minR: 40, maxR: 3600,
+  steps: [-12, 0, 12], stepIdx: 0, revInStep: 0, hold: 0, scan: "idle", loop: false, flip: false,
+  next: [0, 16], cnt: [{ s: 0, v: 0 }, { s: 0, v: 0 }], lastS: 0, nextS: 0,
+  start() {
+    Object.assign(this, { t: 0, rpm: 0, angle: 0, revs: 0, pulses: 0, runT: 0, stepIdx: 0, revInStep: 0, scan: "idle", next: [0, 16], cnt: [{ s: 0, v: 0 }, { s: 0, v: 0 }], nextS: 0 });
+    this.last = performance.now();
+    this.timer = setInterval(() => this.tick(), 20);
+  },
+  stop() { clearInterval(this.timer); this.timer = null; },
+  elev() { return this.scan === "scan" ? this.steps[this.stepIdx] : this.hold; },
+  say(t) { handleLine(t); },
+  cmd(line) {
+    const a = line.trim().split(/[\s,]+/), c = (a[0] || "").toLowerCase(), v = a.slice(1);
+    const on = v[0] === "on";
+    if (c === "rpm") { this.target = Math.max(20, Math.min(250, +v[0] || 100)); this.say("target RPM = " + this.target.toFixed(1)); }
+    else if (c === "motor") { this.motorOn = on; this.runT = 0; this.say("motor " + (on ? "on" : "off") + " (closed loop)"); }
+    else if (c === "scan") {
+      if (v[0] === "stop") { this.loop = false; this.scan = "idle"; this.say("SCAN aborted: stopped by user"); }
+      else if (this.rpm < 15) this.say("scan refused: rotor not locked (no stable reed pulses yet)");
+      else { this.scan = "scan"; this.stepIdx = 0; this.revInStep = 0; this.say("SCAN #1 started: " + this.steps.length + " steps x " + this.dwell + " rev"); }
+    }
+    else if (c === "sweep") { this.loop = on; if (!on && this.scan === "scan") this.scan = "idle"; this.say("continuous sweep " + (on ? "on" : "off")); }
+    else if (c === "steps") { const s = v.map(Number).filter(Number.isFinite); if (s.length >= 1 && s.length <= 16) { this.steps = s; this.say(s.length + " elevation step(s) set"); } else this.say("error: steps: 1..16 values"); }
+    else if (c === "dwell") { this.dwell = Math.max(1, Math.round(+v[0] || 2)); this.say("dwell = " + this.dwell + " revolution(s) per elevation step"); }
+    else if (c === "settle") { this.settle = Math.max(0, +v[0] || 0); this.say("servo settle = " + this.settle + " ms"); }
+    else if (c === "elev") { this.loop = false; if (this.scan === "scan") this.scan = "idle"; this.hold = +v[0] || 0; this.say("elevation hold " + this.hold.toFixed(1) + " deg"); }
+    else if (c === "filter") { this.minR = +v[0]; this.maxR = +v[1]; this.minSig = +v[2]; this.say("filter: range " + this.minR + ".." + this.maxR + " mm, min signal " + this.minSig.toFixed(2) + " Mcps"); }
+    else if (c === "tofcfg") {
+      const m = MODES.indexOf(v[0]), b = +v[1], p = v[2] ? +v[2] : b;
+      if (this.scan === "scan") this.say("tofcfg refused: stop the scan/sweep first");
+      else if (m < 0) this.say("error: tofcfg: mode must be short, medium or long");
+      else if (b < MIN_BUDGET[v[0]]) this.say("tofcfg refused: budget below the documented minimum (20 ms short, 33 ms medium/long)");
+      else if (p < b) this.say("tofcfg refused: period must be >= budget");
+      else { this.mode = m; this.budget = b; this.period = p; this.say("tofcfg ok: mode=" + v[0] + " budget=" + b + " ms period=" + p + " ms"); }
+    }
+    else if (c === "flip") { this.flip = !this.flip; this.say("heading flipped by 180 deg"); }
+    else if (c === "export") this.exportPly();
+    else if (c === "help") this.say("(demo) commands: rpm, motor, scan, sweep, steps, dwell, settle, elev, filter, tofcfg, flip, export");
+    else if (c === "monitor" || c === "stream" || c === "status" || c === "clear" || c === "duty" || c === "uart" || c === "i2c" || c === "tof") this.say("(demo) " + line);
+    else if (c) this.say("error: unknown command, type 'help'");
+  },
+  exportPly() {
+    const p = S.pts.slice(-300);
+    this.say("@@CLOUD_BEGIN format=ply points=" + p.length + " scan=1");
+    ["ply", "format ascii 1.0", "comment demo export", "element vertex " + p.length, "property float x", "property float y", "property float z", "end_header"].forEach(l => handleLine(l));
+    p.forEach(q => handleLine(q.x.toFixed(4) + " " + q.y.toFixed(4) + " " + q.z.toFixed(4)));
+    this.say("@@CLOUD_END format=ply points=" + p.length);
+  },
+  roomRange(az, el) {
+    const dx = Math.cos(el) * Math.cos(az), dy = Math.cos(el) * Math.sin(az);
+    let t = 1e9;
+    if (dx > 1e-6) t = Math.min(t, 3.0 / dx);
+    if (dx < -1e-6) t = Math.min(t, -1.0 / dx);
+    if (dy > 1e-6) t = Math.min(t, 1.5 / dy);
+    if (dy < -1e-6) t = Math.min(t, -1.5 / dy);
+    return t;
+  },
+  tick() {
+    const now = performance.now(), dt = now - this.last;
+    this.last = now; this.t += dt;
+    if (this.motorOn) { this.runT += dt; this.rpm += (this.target - this.rpm) * (1 - Math.exp(-dt / 1200)); } else this.rpm *= Math.exp(-dt / 1500);
+    if (this.rpm < 12) this.rpm = this.motorOn ? this.rpm : 0;
+    const lock = this.motorOn && this.runT > 1500 && this.rpm > 15;
+    const dAng = this.rpm * 6 * dt / 1000;
+    const a0 = this.angle; this.angle += dAng;
+    const wraps = Math.floor(this.angle / 180) - Math.floor(a0 / 180);
+    if (wraps > 0) { this.pulses += wraps; if (this.pulses % 2 === 0) this.revs++; }
+    if (Math.floor(this.angle / 360) > Math.floor(a0 / 360)) {
+      if (this.scan === "scan") {
+        this.revInStep++;
+        if (this.revInStep >= this.dwell) {
+          this.revInStep = 0; this.stepIdx++;
+          if (this.stepIdx >= this.steps.length) { this.stepIdx = 0; this.scan = this.loop ? "scan" : "idle"; if (!this.loop) this.say("SCAN #1 complete"); }
+        }
+      }
+    }
+    if (this.loop && this.scan === "idle" && lock) { this.scan = "scan"; this.stepIdx = 0; this.revInStep = 0; }
+    // sensor samples
+    const maxMode = [1300, 2900, 3600][this.mode];
+    for (let s = 0; s < 2; s++) {
+      while (this.t >= this.next[s]) {
+        this.next[s] += this.period;
+        const azD = (this.angle + (s ? 180 : 0) + (this.flip ? 180 : 0)) % 360, el = this.elev(), az = azD * Math.PI / 180, elR = el * Math.PI / 180;
+        const rTrue = Math.min(this.roomRange(az, elR), 3.9), sigmaMm = 3.5 * Math.sqrt(33 / this.budget) * (this.mode === 2 ? 1.4 : 1);
+        const rMm = rTrue * 1000 + (Math.random() - 0.5) * 2 * sigmaMm * 1.7;
+        const sig = Math.max(0.05, 9 / (0.3 + rTrue * rTrue) * (this.budget / 33 > 1 ? 1.1 : 1));
+        const inMode = rMm <= maxMode && Math.random() > 0.015;
+        this.cnt[s].s++;
+        const ok = inMode && rMm >= this.minR && rMm <= this.maxR && sig >= this.minSig && lock;
+        if (!inMode) continue;
+        if (ok) {
+          this.cnt[s].v++;
+          const r = rMm / 1000;
+          const x = r * Math.cos(elR) * Math.cos(az), y = r * Math.cos(elR) * Math.sin(az), z = 0.1 + r * Math.sin(elR);
+          const stp = this.scan === "scan" ? this.stepIdx : 0;
+          handleLine(["@P", Math.round(this.t), x.toFixed(3), y.toFixed(3), z.toFixed(3), s, Math.round(rMm), sig.toFixed(2), (0.2 + Math.random() * 0.1).toFixed(2), stp, azD.toFixed(1), el.toFixed(1)].join(","));
+        }
+      }
+    }
+    if (this.t >= this.nextS) {
+      this.nextS = this.t + 500;
+      const lp = S.last;
+      const tof = (k, p) => [1, p ? p.r : 0, 0, p ? p.sig.toFixed(2) : 0, p ? p.amb.toFixed(2) : 0, p ? p.az.toFixed(1) : "-", p ? p.el.toFixed(1) : "-", this.cnt[k].s, this.cnt[k].v];
+      const fields = ["@S", (this.t / 1000).toFixed(2), this.rpm.toFixed(2), this.target.toFixed(2), (this.motorOn ? 20 + this.target / 4 + Math.random() : 0).toFixed(1),
+        this.pulses, this.revs, lock ? 1 : 0, this.motorOn ? (lock ? "RUN" : "SPINUP") : "OFF", 0, this.flip ? 1 : 0, this.scan === "scan" ? "SCANNING" : "idle",
+        this.scan === "scan" ? this.stepIdx + 1 : 0, this.steps.length, 0, 4000, 0, this.pulses, 4100, ...tof(0, lp[0]), ...tof(1, lp[1]),
+        this.mode, this.budget, this.period, this.dwell, this.settle, this.minSig.toFixed(2), this.minR, this.maxR, this.loop ? 1 : 0, this.elev().toFixed(1), this.elev().toFixed(1)];
+      handleLine(fields.join(","));
+    }
+  },
+};
+function startDemo() {
+  if (S.port) return;
+  stopDemo();
+  S.demo = true; S.firstStatus = true;
+  Sim.start();
+  setConn(true, "DEMO - simulated device (4 x 3 m room)");
+  log("[gui] demo mode: simulated device, no hardware involved. Sensor noise and ranges here are made up.");
+}
+function stopDemo() { if (S.demo) { S.demo = false; Sim.stop(); stopMatrix(); setConn(false, "not connected"); } }
+
+/* ---------------------------------------------------------------- metrics + datasheet */
+function computeMetrics(t0, t1) {
+  const dt = Math.max(0.001, (t1 - t0) / 1000);
+  const pts = S.pts.filter(p => p.t >= t0 && p.t <= t1);
+  const hs = S.hist.filter(h => h.ta >= t0 && h.ta <= t1);
+  const m = { dt, n: pts.length };
+  m.rpm = hs.length ? mean(hs.map(h => h.rpm)) : (S.st ? S.st.rpm : NaN);
+  m.target = S.st ? S.st.target : NaN;
+  for (const [k, i] of [["A", 0], ["B", 1]]) {
+    let hz = NaN, valid = NaN;
+    if (hs.length >= 2) {
+      const a = hs[0], b = hs[hs.length - 1], d = (b.ta - a.ta) / 1000, ds = b[k].samples - a[k].samples, dv = b[k].valid - a[k].valid;
+      if (d > 0 && ds >= 0) { hz = ds / d; valid = ds > 0 ? 100 * dv / ds : NaN; }
+    }
+    m["rate" + k] = hz; m["valid" + k] = valid;
+    const ps = pts.filter(p => p.s === i), tail = ps.slice(-100);
+    if (tail.length >= 5) { const mu = mean(tail.map(p => p.r)); m["sigma" + k] = Math.sqrt(mean(tail.map(p => (p.r - mu) ** 2))); } else m["sigma" + k] = NaN;
+    m["sig" + k] = ps.length ? mean(ps.map(p => p.sig)) : NaN;
+    m["amb" + k] = ps.length ? mean(ps.map(p => p.amb)) : NaN;
+  }
+  m.ptsPerS = pts.length / dt;
+  m.ptsPerRev = m.rpm > 5 ? pts.length / (dt * m.rpm / 60) : NaN;
+  const layers = new Map();
+  let elMin = Infinity, elMax = -Infinity, zMin = Infinity, zMax = -Infinity;
+  for (const p of pts) {
+    if (!layers.has(p.step)) layers.set(p.step, []);
+    layers.get(p.step).push(p.az);
+    elMin = Math.min(elMin, p.el); elMax = Math.max(elMax, p.el); zMin = Math.min(zMin, p.z); zMax = Math.max(zMax, p.z);
+  }
+  m.layers = layers.size;
+  m.elSpan = pts.length ? elMax - elMin : NaN;
+  m.zSpan = pts.length ? zMax - zMin : NaN;
+  let worst = pts.length ? 0 : NaN, cov = 0;
+  for (const az of layers.values()) {
+    if (az.length < 2) { worst = 360; continue; }
+    az.sort((a, b) => a - b);
+    let g = 360 - az[az.length - 1] + az[0];
+    for (let i = 1; i < az.length; i++) g = Math.max(g, az[i] - az[i - 1]);
+    worst = Math.max(worst, g);
+    const bins = new Set(az.map(a => Math.floor(a / 5) % 72));
+    cov += bins.size / 72 * 100;
+  }
+  m.maxGap = worst;
+  m.coverage = layers.size ? cov / layers.size : NaN;
+  m.pitch = m.ptsPerRev > 0 ? 360 * Math.max(1, layers.size) / m.ptsPerRev : NaN;
+  const st = S.st;
+  if (st && st.hasCfg) { m.mode = MODES[st.mode]; m.budget = st.budget; m.period = st.period; m.dwell = st.dwell; m.filter = st.minR + "-" + st.maxR + "mm/" + st.minSig; m.sweep = st.sweep ? 1 : 0; }
+  return m;
+}
+const TILES = [
+  ["rpm", "Rotor RPM", "", m => fx(m.rpm, 1)], ["rateA", "Sample rate A", "Hz", m => fx(m.rateA, 1)], ["rateB", "Sample rate B", "Hz", m => fx(m.rateB, 1)],
+  ["validA", "Valid A", "%", m => fx(m.validA, 0)], ["validB", "Valid B", "%", m => fx(m.validB, 0)], ["ptsPerS", "Valid points", "/s", m => fx(m.ptsPerS, 1)],
+  ["ptsPerRev", "Points per rev", "", m => fx(m.ptsPerRev, 1)], ["pitch", "Azimuth pitch", "°", m => fx(m.pitch, 1)], ["maxGap", "Max azimuth gap", "°", m => fx(m.maxGap, 1)],
+  ["coverage", "Coverage (5° bins)", "%", m => fx(m.coverage, 0)], ["layers", "Elevation layers", "", m => (Number.isFinite(m.layers) ? m.layers : "--")], ["elSpan", "Elevation span", "°", m => fx(m.elSpan, 1)],
+  ["zSpan", "Height span Z", "m", m => fx(m.zSpan, 2)], ["sigmaA", "Range σ A", "mm", m => fx(m.sigmaA, 1)], ["sigmaB", "Range σ B", "mm", m => fx(m.sigmaB, 1)],
+  ["sigA", "Signal A", "Mcps", m => fx(m.sigA, 2)], ["sigB", "Signal B", "Mcps", m => fx(m.sigB, 2)], ["ambA", "Ambient A", "Mcps", m => fx(m.ambA, 2)], ["ambB", "Ambient B", "Mcps", m => fx(m.ambB, 2)],
+];
+$("tiles").innerHTML = TILES.map(t => '<div class="tile"><div class="k">' + t[1] + '</div><div class="v mono" id="mt_' + t[0] + '">--</div></div>').join("");
+function updateMetrics() {
+  const now = performance.now(), m = computeMetrics(now - (+$("mWin").value) * 1000, now);
+  S.metrics = m;
+  for (const t of TILES) $("mt_" + t[0]).innerHTML = t[3](m) + (t[2] ? '<span class="u">' + t[2] + "</span>" : "");
+  const flat = S.st && m.n > 20 && Number.isFinite(m.elSpan) && m.elSpan < 2;
+  const fl = $("flat");
+  if (flat && S.view !== "top") { fl.style.display = "block"; fl.textContent = "Flat scan: elevation does not change (span " + m.elSpan.toFixed(1) + "°). Use Hold elevation or Continuous 3D sweep, and check servo wiring and power."; }
+  else fl.style.display = "none";
+  $("btInfo").textContent = flat ? "2D: elevation not changing" : "";
+}
+const COLS = [["n", "#"], ["time", "time"], ["rpmT", "RPM target"], ["rpm", "RPM meas"], ["mode", "mode"], ["budget", "budget ms"], ["period", "period ms"], ["dwell", "revs/step"],
+  ["rateA", "rate A Hz"], ["rateB", "rate B Hz"], ["validA", "valid A %"], ["validB", "valid B %"], ["ptsPerS", "pts/s"], ["ptsPerRev", "pts/rev"], ["pitch", "pitch °"], ["maxGap", "max gap °"],
+  ["coverage", "cover %"], ["layers", "layers"], ["elSpan", "el span °"], ["zSpan", "Z span m"], ["sigmaA", "σ A mm"], ["sigmaB", "σ B mm"], ["sigA", "sig A"], ["sigB", "sig B"], ["ambA", "amb A"], ["ambB", "amb B"], ["filter", "filter"], ["note", "note"]];
+const DEC = { rpmT: 1, rpm: 1, rateA: 1, rateB: 1, validA: 0, validB: 0, ptsPerS: 1, ptsPerRev: 1, pitch: 1, maxGap: 1, coverage: 0, elSpan: 1, zSpan: 2, sigmaA: 1, sigmaB: 1, sigA: 2, sigB: 2, ambA: 2, ambB: 2 };
+function rowFromMetrics(m, note) {
+  return { time: new Date().toLocaleTimeString(), rpmT: m.target, rpm: m.rpm, mode: m.mode || "?", budget: m.budget, period: m.period, dwell: m.dwell, rateA: m.rateA, rateB: m.rateB, validA: m.validA, validB: m.validB,
+    ptsPerS: m.ptsPerS, ptsPerRev: m.ptsPerRev, pitch: m.pitch, maxGap: m.maxGap, coverage: m.coverage, layers: m.layers, elSpan: m.elSpan, zSpan: m.zSpan, sigmaA: m.sigmaA, sigmaB: m.sigmaB,
+    sigA: m.sigA, sigB: m.sigB, ambA: m.ambA, ambB: m.ambB, filter: m.filter || "", note: note || "" };
+}
+function addRow(row) {
+  row.n = S.rows.length + 1;
+  S.rows.push(row);
+  try { localStorage.setItem("lidar_rows", JSON.stringify(S.rows)); } catch (e) { /* storage may be blocked */ }
+  renderSheet();
+}
+const cell = (r, k) => (k in DEC && Number.isFinite(r[k]) ? r[k].toFixed(DEC[k]) : (r[k] === undefined || (typeof r[k] === "number" && !Number.isFinite(r[k])) ? "" : String(r[k])));
+function renderSheet() {
+  $("rowCount").textContent = S.rows.length + " row(s)";
+  if (!S.rows.length) { $("sheetWrap").innerHTML = '<div class="note">No rows yet. Use "Add to datasheet" on the Metrics tab or run the Auto test.</div>'; return; }
+  $("sheetWrap").innerHTML = "<table><thead><tr>" + COLS.map(c => "<th>" + c[1] + "</th>").join("") + "</tr></thead><tbody>" +
+    S.rows.map(r => "<tr>" + COLS.map(c => "<td>" + cell(r, c[0]).replace(/</g, "&lt;") + "</td>").join("") + "</tr>").join("") + "</tbody></table>";
+}
+function csvOut() {
+  if (!S.rows.length) return flash("the datasheet is empty");
+  const q = v => { v = String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  const lines = [COLS.map(c => q(c[1])).join(",")].concat(S.rows.map(r => COLS.map(c => q(cell(r, c[0]))).join(",")));
+  download("lidar_datasheet_" + stamp() + ".csv", lines.join("\n") + "\n", "text/csv");
+  flash("saved datasheet (" + S.rows.length + " rows)");
+}
+try { const r = JSON.parse(localStorage.getItem("lidar_rows") || "[]"); if (Array.isArray(r)) S.rows = r; } catch (e) { /* ignore */ }
+renderSheet();
+
+/* ---------------------------------------------------------------- auto test matrix */
+const parseList = s => s.split(/[\s,;]+/).map(Number).filter(v => Number.isFinite(v) && v > 0);
+async function waitFor(cond, ms) {
+  const t0 = performance.now();
+  while (performance.now() - t0 < ms) { if (S.mx && S.mx.stop) return false; if (cond()) return true; await sleep(100); }
+  return false;
+}
+async function runMatrix() {
+  if (S.mx || !S.connected) return;
+  const rpms = parseList($("mxRpm").value), budgets = parseList($("mxBudget").value);
+  const modes = ["short", "medium", "long"].filter(k => $("mx" + k[0].toUpperCase() + k.slice(1)).checked);
+  if (!rpms.length || !budgets.length || !modes.length) return flash("fill in RPM list, budget list and at least one mode");
+  const hold = Math.max(2, +$("mxHold").value || 10), settleMax = Math.max(2, +$("mxSettle").value || 15);
+  const combos = [];
+  for (const r of rpms) for (const m of modes) for (const b of budgets) combos.push({ r, m, b });
+  S.mx = { stop: false };
+  $("btnMxRun").disabled = true; $("btnMxStop").disabled = false;
+  await send("sweep off"); await send("scan stop");
+  let done = 0;
+  for (const c of combos) {
+    if (S.mx.stop) break;
+    $("mxInfo").textContent = "run " + (done + 1) + "/" + combos.length + ": " + c.r + " RPM, " + c.m + ", " + c.b + " ms";
+    $("mxBar").style.width = (100 * done / combos.length) + "%";
+    done++;
+    if (c.b < MIN_BUDGET[c.m]) { log("[matrix] skipped " + c.m + " " + c.b + " ms (below minimum)"); continue; }
+    await send("rpm " + c.r);
+    await send("tofcfg " + c.m + " " + c.b + " " + c.b);
+    const mi = MODES.indexOf(c.m);
+    const ok = await waitFor(() => { const s = S.st; return s && s.hasCfg && s.mode === mi && s.budget === c.b && s.lock && Math.abs(s.rpm - c.r) <= Math.max(2, c.r * 0.04); }, settleMax * 1000);
+    if (S.mx.stop) break;
+    const t0 = performance.now();
+    await waitFor(() => performance.now() - t0 >= hold * 1000, hold * 1000 + 500);
+    if (S.mx.stop) break;
+    addRow(rowFromMetrics(computeMetrics(t0, performance.now()), "auto" + (ok ? "" : " (not settled: check lock/RPM/config)")));
+  }
+  const stopped = S.mx.stop;
+  S.mx = null;
+  $("btnMxRun").disabled = !S.connected; $("btnMxStop").disabled = true;
+  $("mxBar").style.width = stopped ? $("mxBar").style.width : "100%";
+  $("mxInfo").textContent = stopped ? "stopped" : "finished, " + done + " combinations";
+  flash(stopped ? "auto test stopped" : "auto test finished: see the Datasheet tab");
+}
+function stopMatrix() { if (S.mx) S.mx.stop = true; }
+
+/* ---------------------------------------------------------------- rendering */
+const cv = $("cv"), ctx = cv.getContext("2d");
+let W = 0, H = 0, DPR = 1;
+function resize() {
+  DPR = window.devicePixelRatio || 1;
+  const r = cv.getBoundingClientRect();
+  W = Math.max(10, r.width); H = Math.max(10, r.height);
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+new ResizeObserver(resize).observe($("canvasWrap"));
+
+function view() {
+  if (S.view === "top") return { yaw: 0, pitch: Math.PI / 2 };
+  if (S.view === "side") return { yaw: -Math.PI / 2, pitch: 0 };
+  return { yaw: S.yaw, pitch: S.pitch };
+}
+function proj(x, y, z, v, sc) {
+  const cy = Math.cos(v.yaw), sy = Math.sin(v.yaw), cp = Math.cos(v.pitch), sp = Math.sin(v.pitch);
+  const x1 = x * cy - y * sy, y1 = x * sy + y * cy;
+  const u = -y1, vv = z * cp + x1 * sp;
+  return [W / 2 + u * sc, H / 2 + (S.view === "3d" ? 0.12 * H : 0) - vv * sc];
+}
+function line3(a, b, v, sc) { const p = proj(a[0], a[1], a[2], v, sc), q = proj(b[0], b[1], b[2], v, sc); ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke(); }
+function hue(u) { // 0..1 -> blue..red
+  u = Math.max(0, Math.min(1, u)); const h = (1 - u) * 240 / 60, x = 1 - Math.abs(h % 2 - 1);
+  const t = [[1, x, 0], [x, 1, 0], [0, 1, x], [0, x, 1], [x, 0, 1], [1, 0, x]][Math.min(5, Math.floor(h))];
+  return [Math.round(t[0] * 255), Math.round(t[1] * 255), Math.round(t[2] * 255)];
+}
+function colorOf(p, mode) {
+  if (mode === "height") return hue((p.z + 0.8) / 1.6);
+  if (mode === "range") return hue(p.r / 3500);
+  if (mode === "signal") return hue(p.sig / 10);
+  return COLORS[p.s];
+}
+const LEGEND = { sensor: '<i style="background:var(--a)"></i>Sensor A<i style="background:var(--b)"></i>Sensor B', height: "color: height Z (blue low, red high)", range: "color: range (blue near, red far)", signal: "color: signal rate (blue weak, red strong)" };
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  const maxR = +$("maxr").value, v = view(), cmode = $("colorMode").value;
+  const sc = (Math.min(W, H) * 0.5 / (maxR * 1.1)) * (S.view === "3d" ? S.zoom : 1);
+  ctx.lineWidth = 1; ctx.font = "11px ui-monospace, Consolas, monospace";
+  ctx.strokeStyle = "#232b36"; ctx.fillStyle = "#6b7788";
+  for (let r = 0.5; r <= maxR + 1e-6; r += r < 1 ? 0.5 : 1) {
+    ctx.beginPath();
+    for (let i = 0; i <= 72; i++) { const a = i / 72 * Math.PI * 2, p = proj(r * Math.cos(a), r * Math.sin(a), 0, v, sc); i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }
+    ctx.stroke();
+    if (S.view === "top") { const p = proj(r * Math.cos(0.5), r * Math.sin(0.5), 0, v, sc); ctx.fillText(r + " m", p[0] + 3, p[1] - 3); }
+  }
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = "#f85149"; line3([0, 0, 0], [0.6, 0, 0], v, sc);
+  ctx.strokeStyle = "#3fb950"; line3([0, 0, 0], [0, 0.6, 0], v, sc);
+  ctx.strokeStyle = "#58a6ff"; line3([0, 0, 0], [0, 0, 0.6], v, sc);
+  ctx.lineWidth = 1;
+  const persist = +$("persist").value, inf = persist >= 31, now = performance.now(), size = +$("dotsz").value;
+  const pts = S.pts; let shown = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], age = (now - p.t) / 1000;
+    if (!inf && age > persist) continue;
+    const a = inf ? 0.9 : Math.max(0.08, 1 - age / persist);
+    const q = proj(p.x, p.y, p.z, v, sc), c = colorOf(p, cmode);
+    ctx.fillStyle = "rgba(" + c[0] + "," + c[1] + "," + c[2] + "," + a.toFixed(2) + ")";
+    ctx.fillRect(q[0] - size / 2, q[1] - size / 2, size, size);
+    shown++;
+  }
+  for (let s = 0; s < 2; s++) {
+    const p = S.last[s]; if (!p || now - p.t > 1500) continue;
+    const c = COLORS[s], o = proj(0, 0, 0.1, v, sc), q = proj(p.x, p.y, p.z, v, sc);
+    ctx.strokeStyle = "rgba(" + c.join(",") + ",0.9)"; ctx.beginPath(); ctx.moveTo(o[0], o[1]); ctx.lineTo(q[0], q[1]); ctx.stroke();
+    if ($("showFov").checked && S.view === "top") {
+      const r = Math.hypot(p.x, p.y), az = Math.atan2(p.y, p.x), half = 13.5 * Math.PI / 180;
+      const a1 = proj(r * Math.cos(az - half), r * Math.sin(az - half), 0, v, sc), a2 = proj(r * Math.cos(az + half), r * Math.sin(az + half), 0, v, sc);
+      ctx.fillStyle = "rgba(" + c.join(",") + ",0.13)"; ctx.beginPath(); ctx.moveTo(o[0], o[1]); ctx.lineTo(a1[0], a1[1]); ctx.lineTo(a2[0], a2[1]); ctx.closePath(); ctx.fill();
+    }
+    ctx.fillStyle = "rgb(" + c.join(",") + ")"; ctx.beginPath(); ctx.arc(q[0], q[1], size + 2, 0, 7); ctx.fill();
+  }
+  const o = proj(0, 0, 0, v, sc); ctx.fillStyle = "#e6edf3"; ctx.beginPath(); ctx.arc(o[0], o[1], 4, 0, 7); ctx.fill();
+  const t = performance.now();
+  if (t - S.rateT >= 1000) { S.rate = S.rateN * 1000 / (t - S.rateT); S.rateN = 0; S.rateT = t; }
+  $("live").textContent = shown + " / " + S.rate.toFixed(0) + " pts/s";
+  requestAnimationFrame(draw);
+}
+
+/* ---------------------------------------------------------------- UI wiring */
+function setLegend() { $("legend").innerHTML = LEGEND[$("colorMode").value] + " &nbsp; X forward, Y left, Z up"; }
+$("colorMode").addEventListener("change", setLegend); setLegend();
+document.querySelectorAll("[data-view]").forEach(b => b.addEventListener("click", () => {
+  S.view = b.dataset.view;
+  document.querySelectorAll("[data-view]").forEach(x => x.classList.toggle("active", x === b));
+  $("hint").style.visibility = S.view === "3d" ? "visible" : "hidden";
+}));
+document.querySelectorAll("[data-bt]").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll("[data-bt]").forEach(x => { x.classList.toggle("active", x === b); $("bt-" + x.dataset.bt).hidden = x !== b; });
+}));
+$("hint").style.visibility = "hidden";
+$("persist").addEventListener("input", () => ($("persistV").textContent = +$("persist").value >= 31 ? "∞" : $("persist").value + " s"));
+$("maxr").addEventListener("input", () => ($("maxrV").textContent = $("maxr").value + " m"));
+$("btnClear").addEventListener("click", () => { S.pts = []; S.last = [null, null]; });
+let drag = null;
+cv.addEventListener("pointerdown", e => { if (S.view === "3d") { drag = [e.clientX, e.clientY]; cv.setPointerCapture(e.pointerId); } });
+cv.addEventListener("pointermove", e => {
+  if (!drag) return;
+  S.yaw += (e.clientX - drag[0]) * 0.008; S.pitch = Math.max(-1.55, Math.min(1.55, S.pitch + (e.clientY - drag[1]) * 0.008));
+  drag = [e.clientX, e.clientY];
+});
+cv.addEventListener("pointerup", () => (drag = null));
+cv.addEventListener("wheel", e => { if (S.view === "3d") { e.preventDefault(); S.zoom = Math.max(0.4, Math.min(4, S.zoom * (e.deltaY < 0 ? 1.1 : 0.9))); } }, { passive: false });
+
+function throttle(fn, ms) { let t = null, last; return (...a) => { last = a; if (!t) t = setTimeout(() => { t = null; fn(...last); }, ms); }; }
+const sendRpm = throttle(() => send("rpm " + $("rpmSlider").value), 150);
+$("rpmSlider").addEventListener("input", () => { S.lastUserRpm = performance.now(); $("rpmVal").textContent = $("rpmSlider").value; sendRpm(); });
+$("rpmSlider").addEventListener("change", () => { S.lastUserRpm = performance.now(); send("rpm " + $("rpmSlider").value); });
+const sendElev = throttle(() => send("elev " + $("elSlider").value), 250);
+$("elSlider").addEventListener("input", () => { $("elVal").textContent = $("elSlider").value + "°"; sendElev(); });
+$("elSlider").addEventListener("change", () => send("elev " + $("elSlider").value));
+
+$("tfSame").addEventListener("change", () => ($("tfPeriod").disabled = $("tfSame").checked));
+$("tfBudget").addEventListener("input", () => { if ($("tfSame").checked) $("tfPeriod").value = $("tfBudget").value; });
+$("tfPeriod").disabled = true;
+document.querySelectorAll("[data-preset]").forEach(b => b.addEventListener("click", () => {
+  const [m, bud] = b.dataset.preset.split(",");
+  $("tfMode").value = m; $("tfBudget").value = bud; $("tfPeriod").value = bud; $("tfSame").checked = true; $("tfPeriod").disabled = true;
+}));
+$("btnTof").addEventListener("click", () => {
+  const m = $("tfMode").value, b = +$("tfBudget").value, p = $("tfSame").checked ? b : +$("tfPeriod").value;
+  if (!(b >= MIN_BUDGET[m])) return flash("budget must be at least " + MIN_BUDGET[m] + " ms in " + m + " mode");
+  if (!(p >= b)) return flash("period must be at least the budget");
+  send("tofcfg " + m + " " + b + " " + p);
+});
+$("btnFilter").addEventListener("click", () => {
+  const a = +$("flMin").value, b = +$("flMax").value, s = +$("flSig").value;
+  if (!(a >= 0 && b > a && b <= 4000 && s >= 0)) return flash("need 0 <= min < max <= 4000 and signal >= 0");
+  send("filter " + a + " " + b + " " + s);
+});
+$("btnSweepApply").addEventListener("click", async () => {
+  const lo = +$("swMin").value, hi = +$("swMax").value, n = Math.round(+$("swN").value);
+  if (!(n >= 1 && n <= 16) || hi < lo) return flash("need 1..16 steps and from <= to");
+  const steps = n === 1 ? [lo] : Array.from({ length: n }, (_, i) => +(lo + (hi - lo) * i / (n - 1)).toFixed(1));
+  await send("steps " + steps.join(" "));
+  await send("dwell " + Math.max(1, Math.round(+$("swDwell").value)));
+  await send("settle " + Math.max(0, Math.round(+$("swSettle").value)));
+});
+$("swLoop").addEventListener("change", () => send("sweep " + ($("swLoop").checked ? "on" : "off")));
+
+$("btnConnect").addEventListener("click", () => (S.port ? disconnect(false) : connect()));
+$("btnDemo").addEventListener("click", () => (S.demo ? stopDemo() : startDemo()));
+$("btnMotorOn").addEventListener("click", () => send("motor on"));
+$("btnMotorOff").addEventListener("click", () => send("motor off"));
+$("btnScan").addEventListener("click", () => send("scan"));
+$("btnStop").addEventListener("click", () => send("scan stop"));
+$("btnFlip").addEventListener("click", () => send("flip"));
+$("btnExport").addEventListener("click", () => send("export ply"));
+$("btnSave").addEventListener("click", saveLivePly);
+$("btnSend").addEventListener("click", () => { const v = $("cmd").value.trim(); if (v) { send(v); $("cmd").value = ""; } });
+$("cmd").addEventListener("keydown", e => { if (e.key === "Enter") $("btnSend").click(); });
+$("btnAddRow").addEventListener("click", () => {
+  const now = performance.now(), m = computeMetrics(now - (+$("mWin").value) * 1000, now);
+  addRow(rowFromMetrics(m, $("rowNote").value)); flash("row added to the datasheet");
+});
+$("btnCsv").addEventListener("click", csvOut);
+$("btnRowsClear").addEventListener("click", () => { S.rows = []; try { localStorage.removeItem("lidar_rows"); } catch (e) {} renderSheet(); });
+$("btnMxRun").addEventListener("click", runMatrix);
+$("btnMxStop").addEventListener("click", stopMatrix);
+navigator.serial && navigator.serial.addEventListener("disconnect", () => { if (S.port) disconnect(true); });
+
+setConn(false, "not connected");
+if (!("serial" in navigator)) flash("This browser has no Web Serial. Use Chrome or Edge on a desktop (Demo still works).");
+setInterval(updateMetrics, 500);
+resize(); requestAnimationFrame(draw);
+</script>
+</body>
+</html>

@@ -1,0 +1,142 @@
+#include "scan/ScanEngine.h"
+
+#include <math.h>
+
+namespace lidar {
+
+ScanEngine::ScanEngine(const RotorTracker& tracker, ElevationScanner& elev, PointCloud& cloud,
+                       const GeometryParams& geom, const ScanParams& params)
+    : tracker_(tracker), elev_(elev), cloud_(cloud), geom_(geom), p_(params) {}
+
+void ScanEngine::addSink(IPointSink* s) {
+  for (auto& slot : sinks_) {
+    if (!slot) {
+      slot = s;
+      return;
+    }
+  }
+}
+
+void ScanEngine::setSteps(const float* s, size_t n) {
+  if (n > kMaxSteps) n = kMaxSteps;
+  for (size_t i = 0; i < n; ++i) steps_[i] = s[i];
+  nSteps_ = n;
+}
+
+bool ScanEngine::startScan(int64_t now, bool sensorsOk, const char** why) {
+  const char* msg = nullptr;
+  if (state_ == State::Scanning) msg = "a scan is already running";
+  else if (!tracker_.locked()) msg = "rotor not locked (no stable reed pulses yet)";
+  else if (p_.requireBothSensors && !sensorsOk) msg = "a ToF sensor is offline";
+  else if (nSteps_ == 0) msg = "no elevation steps configured";
+  if (msg) {
+    if (why) *why = msg;
+    return false;
+  }
+  cloud_.clear();
+  if (!elev_.startSweep(steps_, nSteps_, p_.dwellPulses, now)) {
+    if (why) *why = "elevation sweep could not start";
+    return false;
+  }
+  scanId_++;
+  state_ = State::Scanning;
+  event_ = Event::Started;
+  return true;
+}
+
+void ScanEngine::stopScan(int64_t now) {
+  if (state_ == State::Scanning) abort("stopped by user", now);
+}
+
+void ScanEngine::abort(const char* why, int64_t now) {
+  elev_.abortSweep(now);
+  abortReason_ = why;
+  state_ = State::Aborted;
+  event_ = Event::Aborted;
+}
+
+void ScanEngine::onPulse(const PulseEvent& ev) { elev_.onPulse(ev.tUs, ev.slot); }
+
+float ScanEngine::azimuthFor(int sensor, const RotorAngle& ra) const {
+  const uint32_t parity = (ra.slot + (flip_ ? 1u : 0u)) & 1u;  // unresolved 180 deg index
+  const float base = geom_.reedAzDeg + 180.f * (float)parity + (float)geom_.rotDir * ra.phaseDeg;
+  return wrap360(base + geom_.mountAzDeg[sensor]);
+}
+
+bool ScanEngine::currentRay(int sensor, int64_t now, Ray* out) const {
+  const RotorAngle ra = tracker_.angleAt(now);
+  if (!ra.valid) return false;
+  const float axis[2] = {elev_.axisDeg(0), elev_.axisDeg(1)};
+  *out = makeRay(geom_, sensor & 1, azimuthFor(sensor & 1, ra), axis);
+  return true;
+}
+
+void ScanEngine::onSample(const TofSample& s) {
+  stats_.samples++;
+  const int si = s.sensor & 1;
+  const bool ok = s.valid && s.rangeMm >= p_.minRangeMm && s.rangeMm <= p_.maxRangeMm &&
+                  s.signalMcps >= p_.minSignalMcps;
+  if (!ok) {
+    stats_.invalid++;
+    if (!p_.storeInvalid) return;
+  }
+
+  const RotorAngle ra = tracker_.angleAt(s.tMidUs);
+  if (!ra.valid) {
+    stats_.noLock++;
+    return;
+  }
+  const int64_t half = (int64_t)(p_.budgetUs * 0.5f);
+  ElevWindow w;
+  if (!elev_.query(s.tMidUs - half, s.tMidUs + half, w)) {
+    stats_.noElevWindow++;  // servos moving/settling or no window yet
+    return;
+  }
+
+  const float axis[2] = {w.axisDeg[0], w.axisDeg[1]};
+  const Ray ray = makeRay(geom_, si, azimuthFor(si, ra), axis);
+  float rangeM = ((float)s.rangeMm + geom_.rangeBiasMm[si]) * 0.001f;
+  if (rangeM < 0.f) rangeM = 0.f;
+  const Vec3 p = pointAlongRay(ray, rangeM);
+
+  ScanPoint pt;
+  pt.tUs = s.tMidUs;
+  pt.x = p.x;
+  pt.y = p.y;
+  pt.z = p.z;
+  pt.azDeg = ray.azDeg;
+  pt.elDeg = ray.elDeg;
+  // Broad observation region: FoV plus the arc swept while the sensor integrates.
+  pt.azSpanDeg = p_.fovDeg + ra.omegaDps * p_.budgetUs * 1e-6f;
+  pt.signalMcps = s.signalMcps;
+  pt.ambientMcps = s.ambientMcps;
+  pt.rangeMm = s.rangeMm;
+  pt.sensor = (uint8_t)si;
+  pt.status = s.status;
+  pt.valid = ok ? 1 : 0;
+  pt.step = (uint8_t)(w.step < 0 ? 0 : w.step);
+
+  if (ok) {
+    stats_.validTotal++;
+    for (IPointSink* sink : sinks_) {
+      if (sink) sink->onPoint(pt);
+    }
+  }
+  if (state_ == State::Scanning && w.sweep) {
+    if (!cloud_.push(pt)) stats_.cloudFull++;
+  }
+}
+
+void ScanEngine::update(int64_t now, bool sensorsOk) {
+  if (state_ != State::Scanning) return;
+  if (!tracker_.locked()) {
+    abort("rotor lock lost", now);
+  } else if (p_.requireBothSensors && !sensorsOk) {
+    abort("ToF sensor went offline", now);
+  } else if (elev_.consumeSweepDone()) {
+    state_ = State::Complete;
+    event_ = Event::Complete;
+  }
+}
+
+}  // namespace lidar

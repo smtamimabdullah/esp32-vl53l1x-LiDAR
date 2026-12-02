@@ -1,0 +1,434 @@
+#include "app/App.h"
+
+#include <Wire.h>
+#include <esp_timer.h>
+#include <stdarg.h>
+#include <stdio.h>
+
+#include "io/TextStream.h"
+
+namespace app {
+
+using lidar::Command;
+using lidar::CloudExporter;
+using lidar::MotorControl;
+using lidar::ScanEngine;
+
+App::App()
+    : servo_(makeServoConfig()),
+      tracker_(makeRotorParams()),
+      motor_(makeMotorParams(), cfg::kTargetRpm),
+      elev_(servo_, makeElevationParams()),
+      engine_(tracker_, elev_, cloud_, makeGeometry(), makeScanParams()) {}
+
+// ----------------------------------------------------------------------------- output helpers
+bool App::canPrint(size_t n) const { return !exporter_.active() && (size_t)Serial.availableForWrite() >= n; }
+
+void App::say(const char* fmt, ...) {
+  char buf[240];
+  va_list ap;
+  va_start(ap, fmt);
+  int n = vsnprintf(buf, sizeof(buf) - 1, fmt, ap);
+  va_end(ap);
+  if (n < 0) return;
+  if ((size_t)n > sizeof(buf) - 2) n = sizeof(buf) - 2;
+  buf[n++] = '\n';
+  buf[n] = 0;
+  if (canPrint((size_t)n)) Serial.write((const uint8_t*)buf, (size_t)n);
+}
+
+void App::sayRaw(const char* s) {
+  const size_t n = strlen(s);
+  if (canPrint(n)) Serial.write((const uint8_t*)s, n);
+}
+
+// ----------------------------------------------------------------------------- setup
+void App::begin() {
+  Serial.setTxBufferSize(8192);
+  Serial.begin(cfg::kSerialBaud);
+  Serial.setTxTimeoutMs(0);  // never stall acquisition because the PC is not reading
+  const uint32_t t0 = millis();
+  while (!Serial && millis() - t0 < 2000) delay(10);
+
+  Wire.begin(cfg::kPinSda, cfg::kPinScl, cfg::kI2cClockHz);
+  Wire.setTimeOut(50);
+
+  const int64_t now = esp_timer_get_time();
+  motorDrv_.begin(cfg::kPinMotorPwm, cfg::kMotorLedcChannel, cfg::kMotorPwmHz, cfg::kMotorPwmBits);
+  servo_.begin(cfg::kIdleElevationDeg * cfg::kAxisStepGain[0] + cfg::kAxisOffsetDeg[0],
+               cfg::kIdleElevationDeg * cfg::kAxisStepGain[1] + cfg::kAxisOffsetDeg[1]);
+  cloud_.begin(cfg::kMaxPoints);
+  engine_.setSteps(cfg::kDefaultElevStepsDeg, cfg::kNumDefaultElevSteps);
+  uart_.begin(cfg::kPinUartTx, cfg::kPinUartRx, cfg::kUartBaud, cfg::kEnableUartStream);
+  engine_.addSink(&uart_);
+  engine_.addSink(&stream_);
+  stream_.setEnabled(cfg::kStreamDefault);
+
+  sayRaw("\n");
+  say("=== ESP32-S3 rotating dual-VL53L1X LiDAR | X fwd, Y left, Z up | type 'help' ===");
+  tof_.begin(Wire, now);
+  for (int i = 0; i < cfg::kNumSensors; ++i) {
+    say("ToF %c: %s (addr 0x%02X, FoV %.0f deg, mode %d, budget %u ms)", 'A' + i,
+        tof_.online(i) ? "online" : "OFFLINE", cfg::kTofAddr[i], (double)cfg::kTofFovDeg, cfg::kTofDistanceMode,
+        (unsigned)(cfg::kTofTimingBudgetUs / 1000));
+  }
+  say("cloud capacity %u points, %u elevation steps, servos %s", (unsigned)cloud_.capacity(),
+      (unsigned)engine_.stepCount(), cfg::kEnableServos ? "on" : "off");
+
+  elev_.begin(esp_timer_get_time());
+  reed_.begin(cfg::kPinReed, cfg::kReedDebounceUs, cfg::kReedFallingEdge);
+  if (cfg::kMotorAutostart) motor_.enable(true, esp_timer_get_time());
+  lastLoopUs_ = lastStatusUs_ = esp_timer_get_time();
+}
+
+// ----------------------------------------------------------------------------- pumps
+void App::pumpReed(int64_t now) {
+  int64_t t;
+  while (reed_.pop(t)) {
+    const lidar::PulseResult r = tracker_.onRawPulse(t);
+    if (r.lockGained) say("ROTOR locked: %.1f RPM", (double)tracker_.rpmFiltered());
+    if (r.lockLost) say("ROTOR lock lost (implausible gap)");
+    for (int k = 0; k < r.nEvents; ++k) engine_.onPulse(r.events[k]);
+    if (r.accepted) newRpmSample_ = true;
+  }
+  if (tracker_.update(now)) say("ROTOR lock lost (no pulses)");
+}
+
+void App::pumpTof(int64_t now) {
+  lidar::TofSample s;
+  int guard = 4;  // bounded work per loop iteration
+  while (guard-- > 0 && tof_.poll(now, s)) engine_.onSample(s);
+}
+
+void App::runMotor(int64_t now) {
+  const bool valid = tracker_.rpmValid(now);
+  motor_.tick(now, valid, tracker_.rpmFiltered(), newRpmSample_);
+  newRpmSample_ = false;
+  motorDrv_.setDuty(manualDuty_ ? manualDutyValue_ : motor_.duty());
+  if (motor_.state() != lastMotorState_) {
+    lastMotorState_ = motor_.state();
+    say("MOTOR -> %s", MotorControl::stateName(lastMotorState_));
+    if (lastMotorState_ == MotorControl::State::Fault)
+      say("MOTOR FAULT: no reed pulses at full duty - check motor/MOSFET wiring, magnets and GPIO%d", cfg::kPinReed);
+  }
+}
+
+void App::handleScanEvents(int64_t now) {
+  engine_.update(now, tof_.allOnline());
+  const ScanEngine::Event ev = engine_.takeEvent();
+  if (ev == ScanEngine::Event::Started) {
+    scanStartUs_ = now;
+    if (!sweepLoop_)
+      say("SCAN #%u started: %u steps x %u rev, %.1f RPM", (unsigned)engine_.scanId(), (unsigned)engine_.stepCount(),
+          (unsigned)(engine_.dwellPulses() / 2), (double)tracker_.rpmFiltered());
+  } else if (ev == ScanEngine::Event::Complete) {
+    if (!sweepLoop_) {  // in continuous mode every sweep restarts at once, no per-sweep message or export
+      say("SCAN #%u complete in %.1f s: %u points (%u valid)%s", (unsigned)engine_.scanId(),
+          (double)(now - scanStartUs_) * 1e-6, (unsigned)cloud_.size(), (unsigned)cloud_.validCount(),
+          engine_.stats().cloudFull ? "  [cloud buffer was full, points dropped]" : "");
+      if (cfg::kAutoExport == 1) startExport(CloudExporter::Format::Ply);
+      else if (cfg::kAutoExport == 2) startExport(CloudExporter::Format::Csv);
+      else if (cfg::kAutoExport == 3) startExport(CloudExporter::Format::Xyz);
+    }
+  } else if (ev == ScanEngine::Event::Aborted) {
+    say("SCAN aborted: %s (%u points kept)", engine_.abortReason(), (unsigned)cloud_.size());
+  }
+  // Continuous sweep: keep tilting through the elevation steps so the live view builds a 3D cloud.
+  if (sweepLoop_ && engine_.state() != ScanEngine::State::Scanning && !exporter_.active() &&
+      tracker_.locked() && now - lastSweepTryUs_ >= 500000) {
+    lastSweepTryUs_ = now;
+    engine_.startScan(now, tof_.allOnline(), nullptr);
+  }
+  if (cfg::kAutoStartScan && tracker_.locked() && engine_.state() != ScanEngine::State::Scanning &&
+      !exporter_.active() && engine_.state() == ScanEngine::State::Idle) {
+    engine_.startScan(now, tof_.allOnline(), nullptr);
+  }
+}
+
+void App::pumpExport() {
+  if (!exporter_.active()) return;
+  char line[256];
+  for (int k = 0; k < 8; ++k) {
+    if (Serial.availableForWrite() < (int)sizeof(line) + 8) return;  // USB buffer full: continue next loop
+    const size_t n = exporter_.nextLine(line, sizeof(line));
+    if (n == 0) return;
+    Serial.write((const uint8_t*)line, n);
+  }
+}
+
+void App::startExport(CloudExporter::Format f) {
+  CloudExporter::Meta m;
+  m.scanId = engine_.scanId();
+  m.fovDeg = cfg::kTofFovDeg;
+  m.rpm = tracker_.rpmFiltered();
+  m.targetRpm = motor_.target();
+  m.headingFlip = engine_.headingFlipped();
+  m.elevModel = cfg::kElevationModel;
+  m.nSteps = (int)engine_.stepCount();
+  for (int i = 0; i < m.nSteps && i < 16; ++i) m.stepsDeg[i] = engine_.steps()[i];
+  if (!exporter_.start(f, cloud_, m)) say("export: the cloud is empty, run 'scan' first");
+}
+
+void App::pumpSerialInput(int64_t now) {
+  int guard = 64;
+  while (guard-- > 0 && Serial.available() > 0) {
+    const int c = Serial.read();
+    if (c < 0) break;
+    if (c == '\n' || c == '\r') {
+      line_[lineLen_] = 0;
+      lineLen_ = 0;
+      Command cmd;
+      if (lidar::parseCommand(line_, cmd)) execute(cmd, now);
+    } else if (lineLen_ < sizeof(line_) - 1) {
+      line_[lineLen_++] = (char)c;
+    }
+  }
+}
+
+void App::i2cScan() {
+  char buf[200];
+  size_t n = (size_t)snprintf(buf, sizeof(buf), "I2C devices:");
+  int found = 0;
+  for (uint8_t a = 1; a < 127 && n < sizeof(buf) - 8; ++a) {
+    Wire.beginTransmission(a);
+    if (Wire.endTransmission() == 0) {
+      n += (size_t)snprintf(buf + n, sizeof(buf) - n, " 0x%02X", a);
+      found++;
+    }
+  }
+  if (!found) snprintf(buf + n, sizeof(buf) - n, " none");
+  say("%s", buf);
+}
+
+void App::execute(const Command& c, int64_t now) {
+  using T = Command::Type;
+  switch (c.type) {
+    case T::Help: sayRaw(lidar::helpText()); break;
+    case T::Status: printStatus(now); break;
+    case T::Monitor: monitor_ = c.flag; say("monitor %s", c.flag ? "on" : "off"); break;
+    case T::Rpm:
+      motor_.setTarget(c.values[0]);
+      say("target RPM = %.1f", (double)motor_.target());
+      break;
+    case T::Motor:
+      manualDuty_ = false;
+      motor_.enable(c.flag, now);
+      say("motor %s (closed loop)", c.flag ? "on" : "off");
+      break;
+    case T::Duty:
+      if (c.flag) {
+        manualDuty_ = false;
+        say("duty: back to closed loop");
+      } else {
+        manualDuty_ = true;
+        manualDutyValue_ = c.values[0] / 100.f;
+        say("duty: MANUAL open loop %.1f %%", (double)c.values[0]);
+      }
+      break;
+    case T::ScanStart: {
+      if (exporter_.active()) { say("scan: wait for the export to finish"); break; }
+      const char* why = nullptr;
+      if (!engine_.startScan(now, tof_.allOnline(), &why)) say("scan refused: %s", why ? why : "?");
+      break;
+    }
+    case T::ScanStop:
+      sweepLoop_ = false;
+      engine_.stopScan(now);
+      break;
+    case T::Steps: {
+      if (c.nValues < 1 || c.nValues > (int)ScanEngine::kMaxSteps) { say("steps: 1..%u values", (unsigned)ScanEngine::kMaxSteps); break; }
+      engine_.setSteps(c.values, (size_t)c.nValues);
+      say("%d elevation step(s) set", c.nValues);
+      break;
+    }
+    case T::Dwell:
+      engine_.setDwellPulses((uint32_t)(c.values[0] * 2.f + 0.5f));
+      say("dwell = %u revolution(s) per elevation step", (unsigned)(engine_.dwellPulses() / 2));
+      break;
+    case T::Elev:
+      sweepLoop_ = false;
+      if (engine_.state() == ScanEngine::State::Scanning) engine_.stopScan(now);
+      elev_.holdAt(c.values[0], now);
+      say("elevation hold %.1f deg", (double)c.values[0]);
+      break;
+    case T::Export:
+      if (engine_.state() == ScanEngine::State::Scanning) { say("export: a scan is running"); break; }
+      startExport(c.format == 0 ? CloudExporter::Format::Ply : c.format == 1 ? CloudExporter::Format::Csv : CloudExporter::Format::Xyz);
+      break;
+    case T::Clear:
+      if (exporter_.active() || engine_.state() == ScanEngine::State::Scanning) { say("clear: busy"); break; }
+      cloud_.clear();
+      say("cloud cleared");
+      break;
+    case T::Flip:
+      engine_.flipHeading();
+      say("heading flipped by 180 deg (now %s)", engine_.headingFlipped() ? "ON" : "off");
+      break;
+    case T::Stream: stream_.setEnabled(c.flag); say("live stream %s", c.flag ? "on" : "off"); break;
+    case T::TofCfg: {
+      if (engine_.state() == ScanEngine::State::Scanning) { say("tofcfg refused: stop the scan/sweep first"); break; }
+      drivers::TofConfig tc;
+      tc.mode = (uint8_t)(c.values[0] + 0.5f);
+      tc.budgetUs = (uint32_t)(c.values[1] * 1000.f + 0.5f);
+      tc.periodMs = (uint32_t)(c.values[2] + 0.5f);
+      const char* why = nullptr;
+      if (tof_.configure(tc, &why)) {
+        engine_.setBudgetUs((float)tc.budgetUs);
+        say("tofcfg ok: mode=%s budget=%lu ms period=%lu ms", tc.mode == 0 ? "short" : tc.mode == 1 ? "medium" : "long",
+            (unsigned long)(tc.budgetUs / 1000), (unsigned long)tc.periodMs);
+      } else {
+        say("tofcfg refused: %s", why ? why : "?");
+      }
+      break;
+    }
+    case T::Filter:
+      engine_.setLimits((uint16_t)c.values[0], (uint16_t)c.values[1], c.values[2]);
+      say("filter: range %u..%u mm, min signal %.2f Mcps", (unsigned)c.values[0], (unsigned)c.values[1], (double)c.values[2]);
+      break;
+    case T::Sweep:
+      sweepLoop_ = c.flag;
+      lastSweepTryUs_ = 0;
+      if (!c.flag && engine_.state() == ScanEngine::State::Scanning) engine_.stopScan(now);
+      say("continuous sweep %s%s", c.flag ? "on" : "off", c.flag && !tracker_.locked() ? " (waiting for rotor lock)" : "");
+      break;
+    case T::Settle:
+      elev_.setSettleUs((uint32_t)(c.values[0] * 1000.f + 0.5f));
+      say("servo settle = %.0f ms", (double)c.values[0]);
+      break;
+    case T::Uart: uart_.setEnabled(c.flag); say("uart stream %s", uart_.enabled() ? "on" : "off"); break;
+    case T::I2c: i2cScan(); break;
+    case T::TofReinit: tof_.requestReinit(); say("ToF re-initialisation requested"); break;
+    case T::Error: say("error: %s", c.error); break;
+    case T::None: break;
+  }
+}
+
+// ----------------------------------------------------------------------------- status
+void App::printStatus(int64_t now) {
+  char buf[760];
+  size_t n = 0;
+  auto add = [&](const char* fmt, ...) {
+    if (n >= sizeof(buf) - 2) return;
+    va_list ap;
+    va_start(ap, fmt);
+    const int w = vsnprintf(buf + n, sizeof(buf) - n, fmt, ap);
+    va_end(ap);
+    if (w > 0) n += (size_t)w < sizeof(buf) - n ? (size_t)w : sizeof(buf) - n - 1;
+  };
+
+  add("[%7.1fs] MOTOR %-6s%s rpm %6.1f (inst %6.1f) target %5.1f duty %5.1f%% | pulses %lu revs %lu rej %lu miss %lu | lock %s\n",
+      (double)now * 1e-6, MotorControl::stateName(motor_.state()), manualDuty_ ? "[MAN]" : "     ",
+      (double)tracker_.rpmFiltered(), (double)tracker_.rpmInstant(), (double)motor_.target(),
+      (double)(motorDrv_.duty() * 100.f), (unsigned long)tracker_.pulseCount(), (unsigned long)tracker_.revolutions(),
+      (unsigned long)tracker_.rejectedCount(), (unsigned long)tracker_.missedCount(), tracker_.locked() ? "YES" : "no");
+
+  for (int i = 0; i < cfg::kNumSensors; ++i) {
+    const drivers::TofStatus& st = tof_.status(i);
+    lidar::Ray ray;
+    char azel[40];
+    if (engine_.currentRay(i, now, &ray)) snprintf(azel, sizeof(azel), "az %6.1f el %5.1f", (double)ray.azDeg, (double)ray.elDeg);
+    else snprintf(azel, sizeof(azel), "az    --  el %5.1f", (double)elev_.axisDeg(i));
+    if (st.online) {
+      add("          ToF %c %-3s %-6s d %4u mm sig %5.2f amb %5.2f Mcps | %s | n %lu ok %lu i2c-err %lu\n", 'A' + i,
+          "ON", drivers::TofArray::rangeStatusName(st.last.status), (unsigned)st.last.rangeMm,
+          (double)st.last.signalMcps, (double)st.last.ambientMcps, azel, (unsigned long)st.samples,
+          (unsigned long)st.valid, (unsigned long)st.i2cErrors);
+    } else {
+      add("          ToF %c OFF (init %lu, failed %lu) | %s\n", 'A' + i, (unsigned long)st.inits,
+          (unsigned long)st.initFailures, azel);
+    }
+  }
+
+  const char* ss = engine_.state() == ScanEngine::State::Scanning ? "SCANNING"
+                   : engine_.state() == ScanEngine::State::Complete ? "COMPLETE"
+                   : engine_.state() == ScanEngine::State::Aborted ? "ABORTED" : "idle";
+  add("          SCAN %-8s step %d/%u | cloud %u/%u pts, valid %u | valid total %lu | reed isr %lu bounce %lu | flip %s | loop max %lu us\n",
+      ss, elev_.stepIndex() + 1, (unsigned)engine_.stepCount(), (unsigned)cloud_.size(), (unsigned)cloud_.capacity(),
+      (unsigned)cloud_.validCount(), (unsigned long)engine_.stats().validTotal, (unsigned long)reed_.isrCount(),
+      (unsigned long)reed_.bounceCount(), engine_.headingFlipped() ? "ON" : "off", (unsigned long)maxLoopUs_);
+  maxLoopUs_ = 0;
+  if (canPrint(n)) Serial.write((const uint8_t*)buf, n);
+}
+
+void App::emitStatusLine(int64_t now) {
+  lidar::StatusSnapshot s;
+  s.tS = (float)((double)now * 1e-6);
+  s.rpm = tracker_.rpmFiltered();
+  s.targetRpm = motor_.target();
+  s.dutyPct = motorDrv_.duty() * 100.f;
+  s.pulses = tracker_.pulseCount();
+  s.revs = tracker_.revolutions();
+  s.locked = tracker_.locked();
+  s.manual = manualDuty_;
+  s.flip = engine_.headingFlipped();
+  s.motorState = MotorControl::stateName(motor_.state());
+  s.scanState = engine_.state() == ScanEngine::State::Scanning   ? "SCANNING"
+                : engine_.state() == ScanEngine::State::Complete ? "COMPLETE"
+                : engine_.state() == ScanEngine::State::Aborted  ? "ABORTED"
+                                                                 : "idle";
+  s.step = elev_.stepIndex() + 1;
+  s.nSteps = (int)engine_.stepCount();
+  s.cloudPts = (uint32_t)cloud_.size();
+  s.cloudCap = (uint32_t)cloud_.capacity();
+  s.cloudValid = (uint32_t)cloud_.validCount();
+  s.reedIsr = reed_.isrCount();
+  s.loopMaxUs = maxLoopUs_;
+  for (int i = 0; i < cfg::kNumSensors; ++i) {
+    const drivers::TofStatus& st = tof_.status(i);
+    lidar::TofSnapshot& t = s.tof[i];
+    t.online = st.online;
+    t.rangeMm = st.last.rangeMm;
+    t.status = st.last.status;
+    t.signalMcps = st.last.signalMcps;
+    t.ambientMcps = st.last.ambientMcps;
+    t.samples = st.samples;
+    t.valid = st.valid;
+    lidar::Ray ray;
+    if (engine_.currentRay(i, now, &ray)) {
+      t.hasAngle = true;
+      t.azDeg = ray.azDeg;
+      t.elDeg = ray.elDeg;
+    }
+  }
+  const drivers::TofConfig& tc = tof_.config();
+  s.tofMode = tc.mode;
+  s.budgetMs = tc.budgetUs / 1000;
+  s.periodMs = tc.periodMs;
+  s.dwellRevs = engine_.dwellPulses() / 2;
+  s.settleMs = elev_.settleUs() / 1000;
+  s.minSignalMcps = engine_.params().minSignalMcps;
+  s.minRangeMm = engine_.params().minRangeMm;
+  s.maxRangeMm = engine_.params().maxRangeMm;
+  s.sweepLoop = sweepLoop_;
+  s.axisDeg[0] = elev_.axisDeg(0);
+  s.axisDeg[1] = elev_.axisDeg(1);
+  char buf[640];
+  const size_t n = lidar::formatStatusLine(s, buf, sizeof(buf));
+  if (n > 0 && canPrint(n)) Serial.write((const uint8_t*)buf, n);
+}
+
+// ----------------------------------------------------------------------------- loop
+void App::update() {
+  const int64_t now = esp_timer_get_time();
+  const int64_t dt = now - lastLoopUs_;
+  lastLoopUs_ = now;
+  if (dt > 0 && (uint32_t)dt > maxLoopUs_) maxLoopUs_ = (uint32_t)dt;
+
+  pumpReed(now);            // 1) timestamped reed pulses first: rotor phase must be current
+  elev_.update(now);        // 2) servo slew / settling state machine
+  pumpTof(now);             // 3) ToF samples are fused with the phase interpolated at their own timestamp
+  runMotor(now);            // 4) speed control
+  handleScanEvents(now);
+  pumpSerialInput(now);
+  pumpExport();
+
+  stream_.setPaused(exporter_.active());
+  if ((monitor_ || stream_.enabled()) && !exporter_.active() &&
+      now - lastStatusUs_ >= (int64_t)cfg::kStatusPeriodMs * 1000) {
+    lastStatusUs_ = now;
+    if (monitor_) printStatus(now);
+    if (stream_.enabled()) emitStatusLine(now);
+  }
+}
+
+}  // namespace app

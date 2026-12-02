@@ -1,0 +1,137 @@
+#pragma once
+// =============================================================================
+//  config.h - every tunable and every assumption of the firmware lives here.
+//
+//    [CONFIRMED]  comes from the project specification - do not change.
+//    [ASSUMED]    reasonable default that YOU must verify / measure / tune.
+// =============================================================================
+#include <stddef.h>
+#include <stdint.h>
+
+namespace cfg {
+
+constexpr int kNumSensors = 2;
+
+// ---- [CONFIRMED] pinout ------------------------------------------------------
+constexpr int kPinSda      = 4;   // I2C SDA, both VL53L1X
+constexpr int kPinScl      = 5;   // I2C SCL, both VL53L1X
+constexpr int kPinXshutA   = 6;   // ToF A XSHUT
+constexpr int kPinXshutB   = 7;   // ToF B XSHUT
+constexpr int kPinReed     = 8;   // normally-open reed switch (to GND, internal pull-up)
+constexpr int kPinMotorPwm = 1;   // N20 MOSFET driver PWM
+constexpr int kXshutPin[kNumSensors] = {kPinXshutA, kPinXshutB};
+
+// ---- [ASSUMED] pins not finalised in the spec (change freely) -------------------
+constexpr int kPinServoA = 9;     // servo axis 0
+constexpr int kPinServoB = 10;    // servo axis 1
+constexpr int kPinUartTx = 43;    // future Raspberry Pi Zero 2 W link (UART1, remapped)
+constexpr int kPinUartRx = 44;
+
+// ---- VL53L1X ------------------------------------------------------------------
+constexpr uint8_t  kTofDefaultAddr = 0x29;                       // [CONFIRMED]
+constexpr uint8_t  kTofAddr[kNumSensors] = {0x30, 0x31};         // [CONFIRMED]
+constexpr bool     kXshutReleaseHighZ = true;   // [ASSUMED] release XSHUT as INPUT (module pull-up enables the sensor).
+                                                //   false = drive XSHUT HIGH (use if your module has no pull-up).
+constexpr uint32_t kI2cClockHz = 400000;        // [ASSUMED] 400 kHz; VL53L1X supports up to 1 MHz
+constexpr int      kTofDistanceMode = 1;        // [ASSUMED] 0=Short(~1.3m) 1=Medium(~2.9m) 2=Long(~3.6m) (dark, datasheet typ.)
+constexpr uint32_t kTofTimingBudgetUs = 33000;  // [ASSUMED] 33 ms = minimum for Medium/Long in the Pololu driver
+constexpr uint32_t kTofPeriodMs = 33;           //           inter-measurement period, must be >= budget
+constexpr float    kTofFovDeg = 27.0f;          // [CONFIRMED] full native FoV; ROI is NEVER reduced
+constexpr uint32_t kTofPollIntervalUs = 2000;   // data-ready poll interval per sensor
+constexpr int32_t  kTofTimestampBiasUs = 1000;  // [ASSUMED] detection latency subtracted from the data-ready time
+constexpr uint16_t kMinValidRangeMm = 40;       // [ASSUMED]
+constexpr uint16_t kMaxValidRangeMm = 3600;     // [ASSUMED]
+constexpr float    kMinSignalMcps = 0.0f;       // [ASSUMED] 0 = disabled; raise to reject weak returns
+constexpr uint32_t kTofStaleMs = 500;           // no data for this long -> re-initialise that sensor
+constexpr uint32_t kTofRetryMs = 2000;          // retry interval for an offline sensor
+constexpr bool     kRequireBothSensors = true;  // a scan needs both sensors for 360 deg coverage
+constexpr bool     kStoreInvalidPoints = false; // true: keep invalid readings in the cloud (valid=0)
+
+// ---- Reed switch / rotor timing ---------------------------------------------------
+constexpr bool     kReedFallingEdge = true;     // INPUT_PULLUP, switch closes to GND -> FALLING edge
+constexpr uint32_t kReedDebounceUs = 3000;      // hard ISR debounce
+constexpr float    kReedMinIntervalFrac = 0.5f; // after lock: reject pulses closer than 50 % of expected interval
+constexpr float    kReedMissedTolerance = 0.3f; // gap ~ integer multiple (+-0.3) of expected -> missed pulse(s) re-inserted
+constexpr int      kLockIntervals = 3;          // consecutive consistent intervals needed for lock (<=3)
+constexpr float    kLockTolerance = 0.30f;      // +-30 % around the mean
+constexpr float    kLostFactor = 3.0f;          // no pulse for 3 expected intervals -> lock lost
+constexpr uint32_t kMinPlausibleHalfUs = 50000; // 600 RPM; shorter intervals are noise
+constexpr uint32_t kMaxPlausibleHalfUs = 6000000;
+constexpr float    kRpmFilterAlpha = 0.5f;      // EMA for the filtered RPM used by the controller
+
+// ---- Motor / speed control -----------------------------------------------------------
+constexpr uint32_t kMotorPwmHz = 20000;         // [ASSUMED]
+constexpr uint8_t  kMotorPwmBits = 10;
+constexpr int      kMotorLedcChannel = 0;
+constexpr float    kTargetRpm = 100.0f;         // default target (runtime: "rpm <value>")
+constexpr float    kMinTargetRpm = 20.0f;
+constexpr float    kMaxTargetRpm = 250.0f;
+constexpr bool     kMotorAutostart = true;
+constexpr float    kFfDutyPerRpm = 1.0f / 200.0f; // [ASSUMED] 200 RPM <-> 100 % duty (no-load rating at 6 V)
+constexpr float    kKp = 0.0020f;               // [ASSUMED] duty per RPM error - TUNE on the real motor
+constexpr float    kKi = 0.0030f;               // duty per (RPM*s)
+constexpr float    kIntegralLimit = 0.40f;      // +-duty
+constexpr float    kMinRunDuty = 0.15f;         // [ASSUMED] stiction floor while running
+constexpr float    kMaxDuty = 1.0f;
+constexpr float    kKickDuty = 0.90f;           // start kick
+constexpr uint32_t kKickMs = 120;
+constexpr uint32_t kNoPulseTimeoutMs = 1500;    // no pulses after the kick -> raise duty stepwise
+constexpr uint32_t kSearchStepMs = 500;
+constexpr float    kSearchStep = 0.05f;
+constexpr uint32_t kStallMs = 3000;             // at max duty and still no pulses -> FAULT, motor off
+
+// ---- Rotor / sensor geometry (vehicle frame: X forward, Y left, Z up) -----------------
+// Two identical magnets 180 deg apart: the reed gives a phase only modulo 180 deg.
+// Azimuth of the "mount 0" sensor when a magnet is at the reed (parity 0):
+constexpr float kReedAzimuthDeg = 0.0f;         // [ASSUMED] measure / calibrate with a flat wall in front
+constexpr int   kRotationDir = +1;              // [ASSUMED] +1 = azimuth increases (CCW seen from above), -1 = CW
+constexpr float kSensorMountAzDeg[kNumSensors] = {0.0f, 180.0f};   // [CONFIRMED] mounted 180 deg apart
+constexpr bool  kHeadingFlipDefault = false;    // runtime command "flip" toggles the unresolved 180 deg index
+constexpr float kRotorAxisXM = 0.0f;            // [ASSUMED] rotor axis position in vehicle frame (m) - MEASURE
+constexpr float kRotorAxisYM = 0.0f;
+constexpr float kRotorAxisZM = 0.0f;
+constexpr float kSensorRadialM[kNumSensors] = {0.0f, 0.0f};  // [ASSUMED] axis -> sensor window distance (m) - MEASURE
+constexpr float kSensorZM[kNumSensors] = {0.0f, 0.0f};       // [ASSUMED] sensor height above rotor-axis origin (m)
+constexpr float kSensorRangeBiasMm[kNumSensors] = {0.0f, 0.0f}; // [ASSUMED] range calibration offset per sensor
+
+// ---- Elevation (two servo axes) ----------------------------------------------------------
+// Model 0 (default): servo axis i tilts the line of sight of sensor i (elevation, +up).
+// Model 1          : axis 0 = pitch (+nose up), axis 1 = roll (+left up) of the whole rotating head.
+constexpr int   kElevModelPerSensor = 0;
+constexpr int   kElevModelHeadTilt = 1;
+constexpr int   kElevationModel = kElevModelPerSensor;       // [ASSUMED]
+constexpr bool  kEnableServos = true;           // false: fixed elevation kStaticElevationDeg, no servo PWM
+constexpr int   kServoPin[2] = {kPinServoA, kPinServoB};
+constexpr int   kServoLedcChannel[2] = {2, 3};  // must differ from the motor channel/timer
+constexpr uint32_t kServoFreqHz = 50;
+constexpr uint8_t  kServoBits = 14;
+constexpr uint16_t kServoMinUs = 500;           // [ASSUMED] pulse for 0 deg
+constexpr uint16_t kServoMaxUs = 2500;          // [ASSUMED] pulse for 180 deg
+constexpr float kServoCenterDeg[2] = {90.0f, 90.0f}; // [ASSUMED] servo angle at 0 deg elevation
+constexpr int   kServoDir[2] = {+1, +1};        // [ASSUMED] flip to -1 if a servo moves the wrong way
+constexpr float kServoSlewDps = 240.0f;         // [ASSUMED] firmware-limited slew (deg/s)
+constexpr float kAxisOffsetDeg[2] = {0.0f, 0.0f};  // per-axis trim added to every step
+constexpr float kAxisStepGain[2] = {1.0f, (kElevationModel == kElevModelHeadTilt) ? 0.0f : 1.0f};
+constexpr float kAxisLimitDeg = 45.0f;          // [ASSUMED] mechanical safety clamp (+-)
+constexpr float kIdleElevationDeg = 0.0f;
+constexpr float kStaticElevationDeg = 0.0f;
+constexpr uint32_t kServoSettleMs = 200;        // [ASSUMED] settle after the commanded move completes
+constexpr uint32_t kServoBootSettleMs = 600;
+constexpr uint32_t kRevsPerElevation = 2;       // dwell per elevation step (whole revolutions)
+constexpr size_t   kMaxElevSteps = 16;
+constexpr float    kDefaultElevStepsDeg[] = {-12.0f, 0.0f, 12.0f};
+constexpr size_t   kNumDefaultElevSteps = sizeof(kDefaultElevStepsDeg) / sizeof(float);
+
+// ---- Scan / export / console ---------------------------------------------------------------
+constexpr size_t   kMaxPoints = 4000;           // ~48 B per point
+constexpr bool     kAutoStartScan = false;      // true: start a sweep as soon as the rotor is locked
+constexpr int      kAutoExport = 0;             // after a sweep: 0 none, 1 PLY, 2 CSV, 3 XYZ
+constexpr uint32_t kStatusPeriodMs = 500;
+constexpr bool     kStreamDefault = false;      // live @P/@S lines for the GUI (the GUI sends "stream on" itself)
+constexpr uint32_t kSerialBaud = 115200;        // ignored by native USB CDC
+
+// ---- Future Raspberry Pi link (binary point stream on UART1) ---------------------------------
+constexpr bool     kEnableUartStream = false;
+constexpr uint32_t kUartBaud = 921600;
+
+}  // namespace cfg
