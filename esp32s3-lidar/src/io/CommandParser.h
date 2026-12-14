@@ -8,7 +8,7 @@ namespace lidar {
 struct Command {
   enum class Type : uint8_t {
     None, Help, Status, Monitor, Rpm, Motor, Duty, ScanStart, ScanStop, Steps, Dwell, Elev,
-    Export, Flip, I2c, TofReinit, Uart, Clear, Error
+    Export, Flip, I2c, TofReinit, Uart, Clear, Stream, Error
   };
   static constexpr int kMaxValues = 16;
 

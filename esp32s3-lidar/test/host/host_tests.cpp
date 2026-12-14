@@ -16,6 +16,7 @@
 #include "io/CloudExporter.h"
 #include "io/CommandParser.h"
 #include "io/PointFrame.h"
+#include "io/TextStream.h"
 #include "scan/ElevationScanner.h"
 #include "scan/ScanEngine.h"
 
@@ -156,6 +157,40 @@ static float rayToRoom(float ox, float oy, float dx, float dy, float xmin, float
   return best;
 }
 
+struct LineSink : IPointSink {
+  std::string out;
+  void onPoint(const ScanPoint& p) override {
+    char b[160];
+    size_t n = formatPointLine(p, b, sizeof b);
+    out.append(b, n);
+  }
+};
+
+static int countFields(const char* line, size_t n) {
+  int f = 1;
+  for (size_t i = 0; i + 1 < n; ++i) f += line[i] == ',';
+  return f;
+}
+
+static void testTextStream() {
+  printf("[text stream]\n");
+  ScanPoint p{};
+  p.tUs = 12345678; p.x = 1.2345f; p.y = -0.5f; p.z = 0.1f; p.sensor = 1; p.rangeMm = 1500; p.signalMcps = 4.2f; p.azDeg = 213.4f; p.elDeg = -12.f;
+  char b[200];
+  size_t n = formatPointLine(p, b, sizeof b);
+  CHECK(n > 0 && b[n - 1] == '\n', "point line");
+  CHECK(countFields(b, n) == kPointLineFields, "point fields %d", countFields(b, n));
+  CHECK(strncmp(b, "@P,12345,1.234", 14) == 0 || strncmp(b, "@P,12345,1.235", 14) == 0, "point prefix %.20s", b);
+  CHECK(formatPointLine(p, b, 20) == 0, "point overflow");
+  StatusSnapshot s;
+  s.motorState = "RUN"; s.scanState = "SCANNING"; s.tof[0].online = true; s.tof[0].hasAngle = true; s.tof[0].azDeg = 10.f;
+  char sb[480];
+  n = formatStatusLine(s, sb, sizeof sb);
+  CHECK(n > 0 && sb[n - 1] == '\n', "status line");
+  CHECK(countFields(sb, n) == kStatusLineFields, "status fields %d", countFields(sb, n));
+  CHECK(formatStatusLine(s, sb, 100) == 0, "status overflow");
+}
+
 static void testEndToEnd(bool startOnOddPulse) {
   printf("[end to end, first pulse %s]\n", startOnOddPulse ? "on the other magnet" : "on magnet 0");
   const float rpm = 100.f, omega = rpm * 6.f;  // deg/s
@@ -174,6 +209,9 @@ static void testEndToEnd(bool startOnOddPulse) {
   ScanEngine eng(trk, elev, cloud, g, sp);
   const float steps[3] = {-12.f, 0.f, 12.f};
   eng.setSteps(steps, 3);
+  LineSink sink;
+  eng.addSink(&sink);
+  int64_t nextStatus = 0;
 
   // truth: sensor A azimuth is (a0 + omega t). Pulses happen when a == 0 or 180 (mod 360).
   float a0 = startOnOddPulse ? 180.f - 20.f : 360.f - 20.f;  // 20 deg before the first pulse
@@ -226,6 +264,23 @@ static void testEndToEnd(bool startOnOddPulse) {
       }
     }
     eng.update(tNow, true);
+    if (tNow >= nextStatus) {  // 2 Hz status line, like the firmware
+      nextStatus += 500000;
+      StatusSnapshot st;
+      st.tS = tNow * 1e-6f; st.rpm = trk.rpmFiltered(); st.targetRpm = 100.f; st.dutyPct = 52.f;
+      st.pulses = trk.pulseCount(); st.revs = trk.revolutions(); st.locked = trk.locked();
+      st.motorState = "RUN"; st.scanState = eng.state() == ScanEngine::State::Scanning ? "SCANNING" : "idle";
+      st.step = elev.stepIndex() + 1; st.nSteps = 3; st.cloudPts = (uint32_t)cloud.size(); st.cloudCap = 4000;
+      st.cloudValid = (uint32_t)cloud.validCount();
+      for (int i = 0; i < 2; ++i) {
+        st.tof[i].online = true; st.tof[i].rangeMm = 1500; st.tof[i].signalMcps = 5.f; st.tof[i].samples = 100;
+        Ray rr;
+        if (eng.currentRay(i, tNow, &rr)) { st.tof[i].hasAngle = true; st.tof[i].azDeg = rr.azDeg; st.tof[i].elDeg = rr.elDeg; }
+      }
+      char sb[480];
+      size_t sn = formatStatusLine(st, sb, sizeof sb);
+      sink.out.append(sb, sn);
+    }
     if (!started && trk.locked() && tNow > 2000000) {
       const char* why = nullptr;
       started = eng.startScan(tNow, true, &why);
@@ -301,6 +356,12 @@ static void testEndToEnd(bool startOnOddPulse) {
     const size_t headerLines = f == 0 ? 7 + 18 + 1 : 1;
     CHECK(lines == cloud.size() + headerLines + 2, "%s lines %zu expected %zu", CloudExporter::formatName(fm[f]),
           lines, cloud.size() + headerLines + 2);
+    if (f == 0 && startOnOddPulse == false) {  // live stream + export block, as the firmware would emit them
+      FILE* sf = fopen("/tmp/claude-0/-home-claude/f3f69ade-1abb-5dbd-9e30-45628b3bede0/scratchpad/stream_sim.txt", "w");
+      fwrite(sink.out.data(), 1, sink.out.size(), sf);
+      fwrite(all.data(), 1, all.size(), sf);
+      fclose(sf);
+    }
     if (startOnOddPulse == false) {  // keep the exact byte stream the firmware would emit
       std::string path = std::string("/tmp/claude-0/-home-claude/f3f69ade-1abb-5dbd-9e30-45628b3bede0/scratchpad/export_") +
                          CloudExporter::formatName(fm[f]) + ".txt";
@@ -332,6 +393,7 @@ static void testParser() {
   CHECK(parseCommand("duty auto", c) && c.type == Command::Type::Duty && c.flag, "duty auto");
   CHECK(parseCommand("duty 140", c) && c.type == Command::Type::Error, "duty range");
   CHECK(parseCommand("steps -12, 0 12", c) && c.type == Command::Type::Steps && c.nValues == 3 && c.values[0] == -12.f && c.values[2] == 12.f, "steps");
+  CHECK(parseCommand("stream on", c) && c.type == Command::Type::Stream && c.flag, "stream on");
   CHECK(parseCommand("scan", c) && c.type == Command::Type::ScanStart, "scan");
   CHECK(parseCommand("scan stop", c) && c.type == Command::Type::ScanStop, "scan stop");
   CHECK(parseCommand("export csv", c) && c.type == Command::Type::Export && c.format == 1, "export csv");
@@ -342,6 +404,7 @@ static void testParser() {
 
 int main() {
   testParser();
+  testTextStream();
   testRotor();
   testGeometry();
   testMotor();

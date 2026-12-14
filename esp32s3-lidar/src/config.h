@@ -127,6 +127,7 @@ constexpr size_t   kMaxPoints = 4000;           // ~48 B per point
 constexpr bool     kAutoStartScan = false;      // true: start a sweep as soon as the rotor is locked
 constexpr int      kAutoExport = 0;             // after a sweep: 0 none, 1 PLY, 2 CSV, 3 XYZ
 constexpr uint32_t kStatusPeriodMs = 500;
+constexpr bool     kStreamDefault = false;      // live @P/@S lines for the GUI (the GUI sends "stream on" itself)
 constexpr uint32_t kSerialBaud = 115200;        // ignored by native USB CDC
 
 // ---- Future Raspberry Pi link (binary point stream on UART1) ---------------------------------

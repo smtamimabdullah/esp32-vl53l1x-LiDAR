@@ -65,6 +65,10 @@ bool parseCommand(const char* line, Command& c) {
     c.type = Command::Type::Monitor;
     return parseOnOff(n > 1 ? tok[1] : nullptr, c.flag) ? true : fail(c, "usage: monitor on|off");
   }
+  if (eq(cmd, "stream")) {
+    c.type = Command::Type::Stream;
+    return parseOnOff(n > 1 ? tok[1] : nullptr, c.flag) ? true : fail(c, "usage: stream on|off");
+  }
   if (eq(cmd, "uart")) {
     c.type = Command::Type::Uart;
     return parseOnOff(n > 1 ? tok[1] : nullptr, c.flag) ? true : fail(c, "usage: uart on|off");
@@ -144,6 +148,7 @@ const char* helpText() {
       "  export ply|csv|xyz          dump the last scan between @@CLOUD_BEGIN/@@CLOUD_END\n"
       "  clear                       discard the stored cloud\n"
       "  flip                        rotate the whole cloud by 180 deg (resolves the magnet ambiguity)\n"
+      "  stream on|off               live @P/@S lines on USB for tools/lidar_live.html\n"
       "  uart on|off                 binary point stream on the Pi UART\n"
       "  i2c                         I2C bus scan\n"
       "  tof reinit                  XSHUT-cycle and re-initialise both ToF sensors\n";

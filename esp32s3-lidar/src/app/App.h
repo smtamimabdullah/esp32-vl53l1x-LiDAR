@@ -11,6 +11,7 @@
 #include "drivers/TofArray.h"
 #include "io/CloudExporter.h"
 #include "io/CommandParser.h"
+#include "io/SerialStream.h"
 #include "io/UartStream.h"
 #include "scan/ElevationScanner.h"
 #include "scan/ScanEngine.h"
@@ -36,6 +37,7 @@ class App {
   void pumpSerialInput(int64_t now);
   void pumpExport();
   void printStatus(int64_t now);
+  void emitStatusLine(int64_t now);
 
   // console
   void execute(const lidar::Command& c, int64_t now);
@@ -52,6 +54,7 @@ class App {
   drivers::ServoActuator servo_;
   drivers::TofArray tof_;
   io::UartStream uart_;
+  io::SerialStream stream_;
 
   lidar::RotorTracker tracker_;
   lidar::MotorControl motor_;

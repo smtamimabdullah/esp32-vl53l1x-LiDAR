@@ -109,6 +109,7 @@ each ToF sample carries its own mid-integration timestamp and the rotor phase is
 | `dwell <revs>` | revolutions per elevation step |
 | `elev <deg>` | hold a fixed elevation |
 | `export ply\|csv\|xyz` | dump the last scan |
+| `stream on\|off` | live `@P` (point) and `@S` (status) lines for the GUI, see section 10 |
 | `clear`, `flip`, `uart on\|off`, `i2c`, `tof reinit` | see `help` |
 
 Status block (every 500 ms, silenced while an export streams):
@@ -177,3 +178,19 @@ Axes: X forward (red), Y left (green), Z up (blue). Turn on *Display > Show axes
   signal and ambient rates. Frame format in `src/io/PointFrame.h` (little endian, CRC16-CCITT), enable with `uart on` or `kEnableUartStream`.
 * **Obstacle tracking / Edge Impulse INT8 regression:** run on the Pi from the stream, or add a sink on the ESP32.
 * **Other actuators:** implement `IElevationActuator`.
+
+## 10. Live GUI (`tools/lidar_live.html`)
+
+A single HTML file, no installation. It reads the live stream over USB with the browser's Web Serial API.
+
+1. Use **Chrome or Edge on a desktop** (Firefox and Safari have no Web Serial). Close the PlatformIO serial monitor first, only one program can hold the port.
+2. Open `tools/lidar_live.html` (double-click, or drag it into Chrome). If your browser refuses the `file://` page, run `python -m http.server` in `tools/` and open `http://localhost:8000/lidar_live.html`.
+3. Click **Connect board** and pick the ESP32-S3 port. The page sends `monitor off` and `stream on` for you, and `stream off` / `monitor on` when you disconnect.
+4. **Demo (no hardware)** runs the same page on a simulated room, to try the controls first.
+
+It shows: top / side / 3D point view (points fade with age, FoV cones of both sensors), RPM / target / duty / lock / pulses / revolutions,
+both ToF sensors (status, distance, signal, ambient, azimuth/elevation), scan state and point counts, buttons for motor, RPM, scan, flip and export,
+and a console. **Download scan (from board)** saves the exported PLY, **Save live view as PLY** saves whatever is currently buffered (last 6000 points).
+
+Stream format (plain text, also visible in any serial monitor):
+`@P,t_ms,x,y,z,sensor,range_mm,signal,ambient,step,az,el` per valid point (about 60 per second) and one `@S,...` status line every 500 ms.

@@ -5,6 +5,8 @@
 #include <stdarg.h>
 #include <stdio.h>
 
+#include "io/TextStream.h"
+
 namespace app {
 
 using lidar::Command;
@@ -59,6 +61,8 @@ void App::begin() {
   engine_.setSteps(cfg::kDefaultElevStepsDeg, cfg::kNumDefaultElevSteps);
   uart_.begin(cfg::kPinUartTx, cfg::kPinUartRx, cfg::kUartBaud, cfg::kEnableUartStream);
   engine_.addSink(&uart_);
+  engine_.addSink(&stream_);
+  stream_.setEnabled(cfg::kStreamDefault);
 
   sayRaw("\n");
   say("=== ESP32-S3 rotating dual-VL53L1X LiDAR | X fwd, Y left, Z up | type 'help' ===");
@@ -247,6 +251,7 @@ void App::execute(const Command& c, int64_t now) {
       engine_.flipHeading();
       say("heading flipped by 180 deg (now %s)", engine_.headingFlipped() ? "ON" : "off");
       break;
+    case T::Stream: stream_.setEnabled(c.flag); say("live stream %s", c.flag ? "on" : "off"); break;
     case T::Uart: uart_.setEnabled(c.flag); say("uart stream %s", uart_.enabled() ? "on" : "off"); break;
     case T::I2c: i2cScan(); break;
     case T::TofReinit: tof_.requestReinit(); say("ToF re-initialisation requested"); break;
@@ -302,6 +307,51 @@ void App::printStatus(int64_t now) {
   if (canPrint(n)) Serial.write((const uint8_t*)buf, n);
 }
 
+void App::emitStatusLine(int64_t now) {
+  lidar::StatusSnapshot s;
+  s.tS = (float)((double)now * 1e-6);
+  s.rpm = tracker_.rpmFiltered();
+  s.targetRpm = motor_.target();
+  s.dutyPct = motorDrv_.duty() * 100.f;
+  s.pulses = tracker_.pulseCount();
+  s.revs = tracker_.revolutions();
+  s.locked = tracker_.locked();
+  s.manual = manualDuty_;
+  s.flip = engine_.headingFlipped();
+  s.motorState = MotorControl::stateName(motor_.state());
+  s.scanState = engine_.state() == ScanEngine::State::Scanning   ? "SCANNING"
+                : engine_.state() == ScanEngine::State::Complete ? "COMPLETE"
+                : engine_.state() == ScanEngine::State::Aborted  ? "ABORTED"
+                                                                 : "idle";
+  s.step = elev_.stepIndex() + 1;
+  s.nSteps = (int)engine_.stepCount();
+  s.cloudPts = (uint32_t)cloud_.size();
+  s.cloudCap = (uint32_t)cloud_.capacity();
+  s.cloudValid = (uint32_t)cloud_.validCount();
+  s.reedIsr = reed_.isrCount();
+  s.loopMaxUs = maxLoopUs_;
+  for (int i = 0; i < cfg::kNumSensors; ++i) {
+    const drivers::TofStatus& st = tof_.status(i);
+    lidar::TofSnapshot& t = s.tof[i];
+    t.online = st.online;
+    t.rangeMm = st.last.rangeMm;
+    t.status = st.last.status;
+    t.signalMcps = st.last.signalMcps;
+    t.ambientMcps = st.last.ambientMcps;
+    t.samples = st.samples;
+    t.valid = st.valid;
+    lidar::Ray ray;
+    if (engine_.currentRay(i, now, &ray)) {
+      t.hasAngle = true;
+      t.azDeg = ray.azDeg;
+      t.elDeg = ray.elDeg;
+    }
+  }
+  char buf[480];
+  const size_t n = lidar::formatStatusLine(s, buf, sizeof(buf));
+  if (n > 0 && canPrint(n)) Serial.write((const uint8_t*)buf, n);
+}
+
 // ----------------------------------------------------------------------------- loop
 void App::update() {
   const int64_t now = esp_timer_get_time();
@@ -317,9 +367,12 @@ void App::update() {
   pumpSerialInput(now);
   pumpExport();
 
-  if (monitor_ && !exporter_.active() && now - lastStatusUs_ >= (int64_t)cfg::kStatusPeriodMs * 1000) {
+  stream_.setPaused(exporter_.active());
+  if ((monitor_ || stream_.enabled()) && !exporter_.active() &&
+      now - lastStatusUs_ >= (int64_t)cfg::kStatusPeriodMs * 1000) {
     lastStatusUs_ = now;
-    printStatus(now);
+    if (monitor_) printStatus(now);
+    if (stream_.enabled()) emitStatusLine(now);
   }
 }
 
