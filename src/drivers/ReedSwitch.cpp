@@ -1,12 +1,14 @@
 #include "drivers/ReedSwitch.h"
 
+#include <driver/gpio.h>
 #include <esp_timer.h>
 
 namespace drivers {
 
-void ReedSwitch::begin(int pin, uint32_t debounceUs, bool fallingEdge) {
+void ReedSwitch::begin(int pin, uint32_t debounceUs, bool fallingEdge, uint32_t blankUs) {
   pin_ = pin;
   debounceUs_ = debounceUs;
+  blankUs_ = blankUs;
   head_ = tail_ = 0;
   lastUs_ = INT64_MIN / 2;
   pinMode(pin_, INPUT_PULLUP);
@@ -18,6 +20,11 @@ void IRAM_ATTR ReedSwitch::isrThunk(void* arg) { static_cast<ReedSwitch*>(arg)->
 void IRAM_ATTR ReedSwitch::onEdge() {
   const int64_t t = esp_timer_get_time();
   isrCount_ = isrCount_ + 1;
+  if (blankUs_ > 0) {  // mask the pin: contact bounce / motor EMI bursts cannot re-enter the ISR during the blanking window
+    edgeUs_ = t;
+    masked_ = true;
+    gpio_intr_disable((gpio_num_t)pin_);
+  }
   if (t - lastUs_ < debounceUs_) {
     bounce_ = bounce_ + 1;
     return;
@@ -32,6 +39,13 @@ void IRAM_ATTR ReedSwitch::onEdge() {
     head_ = next;
   }
   portEXIT_CRITICAL_ISR(&mux_);
+}
+
+void ReedSwitch::service(int64_t nowUs) {
+  if (masked_ && nowUs - edgeUs_ >= blankUs_) {
+    masked_ = false;
+    gpio_intr_enable((gpio_num_t)pin_);
+  }
 }
 
 bool ReedSwitch::pop(int64_t& tUs) {

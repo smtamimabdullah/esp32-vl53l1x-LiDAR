@@ -120,6 +120,13 @@ bool parseCommand(const char* line, Command& c) {
     if (n >= 2 && eq(tok[1], "vehicle")) { c.flag = false; return true; }
     return fail(c, "usage: frame vehicle|room");
   }
+  if (eq(cmd, "rawlog")) {  // research streams: @T raw ToF, @R reed pulses, @I IMU, plus the @C calibration line
+    c.type = Command::Type::Rawlog;
+    if (n >= 2 && eq(tok[1], "on")) { c.flag = true; return true; }
+    if (n >= 2 && eq(tok[1], "off")) { c.flag = false; return true; }
+    return fail(c, "usage: rawlog on|off");
+  }
+  if (eq(cmd, "calib")) { c.type = Command::Type::Calib; return true; }
   if (eq(cmd, "imu")) {
     c.type = Command::Type::Imu;
     c.nValues = 1;
@@ -211,6 +218,8 @@ const char* helpText() {
       "  scan [start|stop]           run one elevation sweep and keep its points\n"
       "  scan free [deg]             endless scan at one elevation (move the hub by hand), end with 'scan stop'\n"
       "  frame vehicle|room          points in the vehicle frame, or rotated by the MPU6050 attitude into a gravity-aligned room frame\n"
+      "  rawlog on|off               research streams: @T raw ToF (incl. invalid), @R reed pulses, @I IMU 50 Hz, + @C calibration\n"
+      "  calib                       print the @C calibration line once\n"
       "  imu [status|cal|zero]       MPU6050: status | gyro bias calibration (keep still) | current heading becomes yaw 0\n"
       "  steps <deg> [<deg> ...]     elevation steps of the sweep (max 16)\n"
       "  dwell <revs>                revolutions per elevation step\n"

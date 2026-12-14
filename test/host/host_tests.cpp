@@ -658,6 +658,14 @@ static void testMountElevation() {
   CHECK(cfg::kSensorMountElevDeg[0] >= 10.f && cfg::kSensorMountElevDeg[0] <= 12.f, "config A mount elevation");
 }
 
+static void testResearchCommands() {
+  lidar::Command c;
+  CHECK(lidar::parseCommand("rawlog on", c) && c.type == lidar::Command::Type::Rawlog && c.flag, "rawlog on");
+  CHECK(lidar::parseCommand("rawlog off", c) && c.type == lidar::Command::Type::Rawlog && !c.flag, "rawlog off");
+  CHECK(lidar::parseCommand("rawlog", c) && c.type == lidar::Command::Type::Error, "rawlog needs an argument");
+  CHECK(lidar::parseCommand("calib", c) && c.type == lidar::Command::Type::Calib, "calib");
+}
+
 int main() {
   testParser();
   testTextStream();
@@ -670,6 +678,7 @@ int main() {
   testAttitude();
   testSpsc();
   testMountElevation();
+  testResearchCommands();
   printf(g_fail ? "\n%d CHECK(S) FAILED\n" : "\nALL TESTS PASSED\n", g_fail);
   return g_fail ? 1 : 0;
 }

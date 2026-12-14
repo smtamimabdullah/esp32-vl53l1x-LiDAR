@@ -3,6 +3,7 @@
 #include <Wire.h>
 
 #include "core/AttitudeFilter.h"
+#include "core/SpscRing.h"
 #include "drivers/I2cBus.h"
 #include "drivers/Mpu6050.h"
 
@@ -12,8 +13,18 @@ namespace app {
 // THREADING: update() runs on the IO task (core 0). Everything the loop task (core 1) reads goes through a
 // spinlock-protected snapshot or the locked history; commands from the console are request flags that
 // update() executes, so the filter itself is only ever touched by one task.
+// One research-log record (every kImuLogDecim-th sample): sensor values in the vehicle frame (mount applied), no bias removed.
+struct ImuLogRec {
+  int64_t tUs = 0;
+  float a[3] = {};  // g
+  float g[3] = {};  // deg/s
+  float tempC = 0.f;
+  float q[4] = {1.f, 0.f, 0.f, 0.f};
+};
+
 class ImuHub {
  public:
+  bool popLog(ImuLogRec& r) { return log_.pop(r); }  // loop task side of an SPSC ring
   ImuHub();
   void begin(drivers::I2cBus& bus, int64_t now);  // boot only, before the IO task starts
   void update(int64_t now);                       // IO task: cheap when nothing is due
@@ -57,6 +68,8 @@ class ImuHub {
   Snap snap_;
   float bias_[3] = {};  // dps (IO task)
   float snapBias_[3] = {};
+  lidar::SpscRing<ImuLogRec, 64> log_;
+  uint32_t logN_ = 0;
   volatile bool calReq_ = false, zeroReq_ = false;
   int64_t lastT_ = 0, rateT0_ = 0;
   uint32_t rateN_ = 0;

@@ -102,8 +102,6 @@
         <label><input type="checkbox" id="showFov" checked> FoV cones</label>
         <label>Show <select id="dataMode"><option value="live">Live (fading)</option><option value="capture">Scan capture (stays)</option><option value="both">Both</option></select></label>
         <button id="btnClear" class="small">Clear live</button>
-        <button id="btnCapScan" class="primary small" disabled>Capture scan</button>
-        <button id="btnFree" class="primary small" disabled title="Endless scan at one elevation: move the hub by hand, press Stop to end">Free capture</button>
         <button id="btnClearCap" class="small">Clear capture</button>
         <button id="btnSaveCap2" class="small">Save capture (PLY)</button>
         <span id="capInfo" class="lbl mono"></span>
@@ -111,14 +109,14 @@
       <div id="canvasWrap">
         <canvas id="cv"></canvas>
         <div id="flat"></div>
-        <div id="emptyCap" style="position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:var(--dim);font-size:14px;text-align:center;pointer-events:none;padding:0 20px">The scan capture is empty.<br>Press <b>&nbsp;Capture scan&nbsp;</b> (elevation steps) or <b>&nbsp;Free capture&nbsp;</b> (hold one elevation, move the hub).</div>
+        <div id="emptyCap" style="position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:var(--dim);font-size:14px;text-align:center;pointer-events:none;padding:0 20px">The capture is empty: it records every point that arrives (also while Live is shown) until <b>&nbsp;Clear capture&nbsp;</b>.<br>Connect the board or start the demo, spin the rotor, and tilt or rotate the hub to add height.</div>
         <div id="legend"></div>
         <div id="hint">3D: drag to rotate, wheel to zoom</div>
       </div>
     </section>
     <section class="bottom">
       <div class="bar">
-        <div class="tabs"><button data-bt="metrics" class="active">Metrics</button><button data-bt="sheet">Datasheet</button><button data-bt="auto">Auto test</button></div>
+        <div class="tabs"><button data-bt="metrics" class="active">Metrics</button><button data-bt="sheet">Datasheet</button><button data-bt="auto">Auto test</button><button data-bt="research">Research</button></div>
         <span id="btInfo" class="lbl"></span>
       </div>
       <div class="body" id="bt-metrics">
@@ -133,6 +131,44 @@
       <div class="body" id="bt-sheet" hidden>
         <div class="inline" style="margin:0 0 8px"><button id="btnCsv" class="small">Download CSV</button><button id="btnRowsClear" class="small danger">Clear table</button><span class="lbl" id="rowCount"></span></div>
         <div id="sheetWrap"></div>
+      </div>
+
+      <div class="body" id="bt-research" hidden>
+        <div class="inline" style="margin:0 0 8px;flex-wrap:wrap">
+          <button id="rsStart" class="primary small" disabled>Start recording</button>
+          <button id="rsStop" class="small" disabled>Stop</button>
+          <button id="rsCalib" class="small" disabled>Read calibration</button>
+          <button id="rsZip" class="primary small">Export all (ZIP, 7 files)</button>
+          <button id="rsSep" class="small">Download files separately</button>
+          <button id="rsClear" class="small danger">Clear research data</button>
+          <span class="lbl mono" id="rsInfo"></span>
+        </div>
+        <details open><summary><b>1 Experiment info</b></summary>
+          <div class="grid2" style="max-width:760px;margin:6px 0">
+            <span class="lbl">Experiment ID</span><input type="text" id="exId" class="mono">
+            <span class="lbl">Operator</span><input type="text" id="exOp">
+            <span class="lbl">Location / environment</span><input type="text" id="exEnv" placeholder="room, size, temperature ...">
+            <span class="lbl">Target / scene</span><input type="text" id="exTarget" placeholder="flat wall at 1.0 m, corridor ...">
+            <span class="lbl">Surface / lighting</span><input type="text" id="exSurf" placeholder="white matt, indoor LED ...">
+            <span class="lbl">Notes</span><textarea id="exNotes" rows="2" style="width:100%"></textarea>
+          </div></details>
+        <details open><summary><b>2 Dual VL53L1X raw + invalid readings</b></summary><div class="mono" id="rsTof" style="margin:6px 0;white-space:pre-wrap"></div></details>
+        <details open><summary><b>3 Rotor / motor: reed pulses and the 2-magnet phase ambiguity</b></summary><div class="mono" id="rsRotor" style="margin:6px 0;white-space:pre-wrap"></div>
+          <div class="note">Two magnets 180° apart: every pulse is a half turn, so the absolute phase is known only modulo 180°. Each pulse row stores the half-turn slot and the current heading-flip flag so the parity can be resolved offline.</div></details>
+        <details open><summary><b>4 MPU6050 raw accel / gyro / temperature / attitude</b></summary><div class="mono" id="rsImu" style="margin:6px 0;white-space:pre-wrap"></div></details>
+        <details open><summary><b>5 Fixed vehicle frame calibration (X forward, Y left, Z up)</b></summary>
+          <textarea id="rsCalibTxt" rows="6" class="mono" style="width:100%" readonly placeholder="Press Read calibration (board connected or demo)."></textarea>
+          <textarea id="rsCalibNotes" rows="2" style="width:100%" placeholder="your own calibration notes: measured mount offsets, how the vehicle frame was defined ..."></textarea></details>
+        <details open><summary><b>6 Ground-truth kinematics</b></summary>
+          <div class="inline" style="flex-wrap:wrap;margin:6px 0">
+            <input type="number" id="gtX" placeholder="x m" step="0.001" style="width:78px"><input type="number" id="gtY" placeholder="y m" step="0.001" style="width:78px"><input type="number" id="gtZ" placeholder="z m" step="0.001" style="width:78px">
+            <input type="number" id="gtYaw" placeholder="yaw °" step="0.1" style="width:78px"><input type="number" id="gtSpd" placeholder="speed m/s" step="0.001" style="width:92px">
+            <input type="text" id="gtNote" placeholder="note" style="width:150px"><button id="gtAdd" class="small">Add row (stamped now)</button>
+            <span class="lbl mono" id="gtCount"></span></div>
+          <textarea id="gtPaste" rows="2" class="mono" style="width:100%" placeholder="or paste CSV rows: t_host_ms or blank,x_m,y_m,z_m,yaw_deg,speed_mps,note"></textarea>
+          <div class="inline"><button id="gtImport" class="small">Import pasted rows</button><button id="gtClear" class="small danger">Clear ground truth</button></div>
+          <div class="note">Ground truth is not measured by this device: enter what your reference (tape, tracker, wheel odometry ...) says. Rows are stamped with the same clock as the sensor files.</div></details>
+        <details open><summary><b>7 Research metrics</b></summary><div class="mono" id="rsMetrics" style="margin:6px 0;white-space:pre-wrap"></div></details>
       </div>
       <div class="body" id="bt-auto" hidden>
         <div class="grid2" style="max-width:640px">
@@ -156,14 +192,12 @@
         <div><span class="badge" id="lock">no lock</span> <span class="badge" id="mstate">--</span></div>
       </div>
       <div class="meter"><div id="dutyBar"></div></div>
-      <div class="slider"><span class="lbl">Motor PWM</span><input type="range" id="rpmSlider" min="0" max="255" step="1" value="0" aria-label="motor PWM 0 to 255"><span class="val mono" id="rpmVal">0</span></div>
-      <div class="note" style="margin-top:2px">0 to 255 open-loop PWM. The RPM above is measured from the reed switch (2 pulses per turn), not commanded. Mode: <b id="ctlMode">--</b></div>
-      <div class="inline"><span class="lbl">Closed-loop RPM</span><input type="number" id="rpmTarget" value="100" min="20" max="350" step="1" style="width:80px"><button id="btnRpmSet" class="small">Hold this RPM</button></div>
-      <div class="note" style="margin-top:2px">Optional: the firmware regulates PWM to hold the RPM (20 to 350). Moving the PWM slider switches back to manual.</div>
+      <div class="slider"><span class="lbl">Motor PWM</span><input type="range" id="rpmSlider" min="0" max="255" step="1" value="0" aria-label="motor PWM 0 to 255"><input type="number" id="pwmNum" min="0" max="255" step="1" value="0" style="width:64px" aria-label="motor PWM number"></div>
+      <div class="note" style="margin-top:2px">Open-loop PWM 0 to 255 (no speed regulation). RPM is measured from the reed switch, 2 pulses per turn.</div>
       <div class="row"><span>PWM duty</span><span class="mono" id="duty">--</span></div>
       <div class="row"><span>Pulses / revolutions</span><span class="mono" id="pulses">--</span></div>
       <div class="row"><span>Reed interrupts / loop max</span><span class="mono" id="reed">--</span></div>
-      <div class="btns"><button id="btnMotorOn">Motor on</button><button id="btnMotorOff" class="danger">Motor off</button></div>
+      <div class="btns"><button id="btnMotorToggle" class="primary">Motor ON</button></div>
     </div>
     <div class="card">
       <h2>ToF sensors</h2>
@@ -186,26 +220,13 @@
         <span class="lbl">Distance mode</span><select id="tfMode"><option value="short">Short (to ~1.3 m)</option><option value="medium" selected>Medium (to ~2.9 m)</option><option value="long">Long (to ~3.6 m)</option></select>
         <span class="lbl">Timing budget ms</span><input type="number" id="tfBudget" value="33" min="20" max="500" step="1">
         <span class="lbl">Period ms</span><span class="lbl"><input type="number" id="tfPeriod" value="33" min="20" max="1000" step="1" style="width:80px"> <label><input type="checkbox" id="tfSame" checked> = budget</label></span>
+        <span class="lbl">Min start distance cm</span><span class="lbl"><input type="number" id="flMinCm" value="4" min="0" max="399" step="0.5" style="width:70px"> <span class="mono" id="flMinMm">= 40 mm</span></span>
         <span class="lbl">Valid range mm</span><span class="lbl"><input type="number" id="flMin" value="40" min="0" max="3999" style="width:70px"> to <input type="number" id="flMax" value="3600" min="1" max="4000" style="width:70px"></span>
-        <span class="lbl">Min signal Mcps</span><input type="number" id="flSig" value="0" min="0" step="0.1">
+        <span class="lbl">Min signal Mcps</span><span class="lbl" style="display:flex;gap:6px;align-items:center"><input type="range" id="flSigS" min="0" max="20" step="0.1" value="0" style="flex:1"><input type="number" id="flSig" value="0" min="0" max="20" step="0.1" style="width:64px"></span>
       </div>
       <div class="btns"><button id="btnTof" class="primary">Apply ToF</button><button id="btnFilter">Apply range filter</button>
         <button class="small" data-preset="short,20">Fast</button><button class="small" data-preset="medium,33">Balanced</button><button class="small" data-preset="long,50">Reach</button></div>
-      <div class="note">Rate per sensor is about 1000 / period. Minimum budget 20 ms (short) or 33 ms (medium/long); the period must be at least the budget. Changes are refused while a scan or sweep is running. <span id="tfActive" class="mono"></span></div>
-    </div>
-    <div class="card">
-      <h2>Elevation (3D)</h2>
-      <div class="slider"><span class="lbl">Hold</span><input type="range" id="elSlider" min="-45" max="45" step="1" value="0"><span class="val mono" id="elVal">0°</span></div>
-      <div class="grid2" style="margin-top:8px">
-        <span class="lbl">Sweep from / to °</span><span class="lbl"><input type="number" id="swMin" value="-12" min="-45" max="45" style="width:68px"> <input type="number" id="swMax" value="12" min="-45" max="45" style="width:68px"></span>
-        <span class="lbl">Steps (1..16)</span><input type="number" id="swN" value="3" min="1" max="16">
-        <span class="lbl">Revs per step</span><input type="number" id="swDwell" value="2" min="1" max="50">
-        <span class="lbl">Servo settle ms</span><input type="number" id="swSettle" value="200" min="0" max="5000">
-      </div>
-      <div class="btns"><button id="btnSweepApply">Apply sweep settings</button>
-        <label class="lbl"><input type="checkbox" id="swLoop"> Continuous 3D sweep</label></div>
-      <div class="row" style="margin-top:6px"><span>Commanded elevation A / B</span><span class="mono" id="axisAB">--</span></div>
-      <div class="note">Elevation only changes if servos are wired and powered. The firmware commands the angle but cannot measure it. Watch Side view.</div>
+      <div class="note">Rate per sensor is about 1000 / period. Minimum budget 20 ms (short) or 33 ms (medium/long); the period must be at least the budget. Min start distance and Valid range are the same filter (cm / mm) and also hide nearer points in the Live and Capture views. <span id="tfActive" class="mono"></span></div>
     </div>
     <div class="card">
       <h2>MPU6050 attitude (hub orientation)</h2>
@@ -222,7 +243,7 @@
       <div class="grid2" style="margin-top:8px"><span class="lbl">Point frame</span>
         <select id="frameSel" disabled><option value="vehicle">Vehicle (hub-fixed, as before)</option><option value="room">Room (rotated by the IMU)</option></select></div>
       <div class="btns"><button id="btnImuCal" disabled>Calibrate gyro (keep still)</button><button id="btnImuZero" disabled>Zero yaw here</button></div>
-      <div class="note">Room frame: every point is rotated by the base orientation at its own timestamp, so rotating the whole hub by hand paints the space around it. Fix the chip on the stationary base, not the rotor. Roll and pitch follow gravity; yaw comes from the gyro only and drifts, so keep sweeps short and zero the yaw before each one. Rotate the hub on the spot: the IMU cannot measure position.</div>
+      <div class="note">Room frame: every point is rotated by the base orientation at its own timestamp, so rotating the whole hub by hand paints the space around it. Fix the chip on the stationary base, not the rotor. Roll and pitch follow gravity; yaw comes from the gyro only and drifts, so keep sweeps short and zero the yaw before each one. Rotate the hub on the spot: the IMU cannot measure position. <b>3D elevation comes from this IMU</b> (servo sweep removed): tilt the hub in pitch and roll, the cloud follows in the room frame (auto-selected once the IMU is ready).</div>
       <div id="demoImu" hidden style="margin-top:8px;border-top:1px solid var(--line);padding-top:8px">
         <div class="lbl" style="margin-bottom:4px">Demo only: turn the simulated hub</div>
         <div class="slider"><span class="lbl" style="width:42px">Yaw</span><input type="range" id="dmYaw" min="-180" max="180" value="0"><span class="val mono" id="dmYawV">0°</span></div>
@@ -233,14 +254,11 @@
     </div>
     <div class="card">
       <h2>Scan and export</h2>
-      <div class="row"><span>State</span><span class="mono" id="scanState">--</span></div>
-      <div class="row"><span>Elevation step</span><span class="mono" id="step">--</span></div>
       <div class="row"><span>Stored points (valid)</span><span class="mono" id="cloud">--</span></div>
       <div class="row"><span>Live points shown / rate</span><span class="mono" id="live">0</span></div>
       <div class="row"><span>Scan capture (no fading)</span><span class="mono" id="capN">0</span></div>
-      <label class="lbl" style="margin-top:4px"><input type="checkbox" id="capAuto" checked> Clear the capture when a new scan starts</label>
       <div class="row"><span>Heading flip</span><span class="mono" id="flip">--</span></div>
-      <div class="btns"><button class="primary" id="btnScan">Start one scan</button><button id="btnStop">Stop</button><button id="btnFlip">Flip 180°</button></div>
+      <div class="btns"><button id="btnFlip">Flip 180°</button></div>
       <div class="btns"><button id="btnExport">Download scan (from board)</button><button id="btnSave">Save live view as PLY</button><button id="btnSaveCap">Save capture as PLY</button></div>
     </div>
     <div class="card">
@@ -263,6 +281,7 @@ const S = {
   pts: [], last: [null, null], view: "top", yaw: -0.7, pitch: 0.6, zoom: 1,
   port: null, writer: null, demo: false, cap: null, rate: 0, rateN: 0, rateT: performance.now(), connected: false,
   st: null, hist: [], rows: [], scanPts: [], scanning: false, capLast: 0, hasSc: false, firstStatus: true, mx: null, lastUserRpm: -1e9,
+  minStartMm: 40, nearDrop: 0, capFullWarned: false, motorOn: false, lastPwm: 120,
 };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const mean = a => a.reduce((x, y) => x + y, 0) / (a.length || 1);
@@ -276,14 +295,16 @@ function log(t) {
   if (el.textContent.length > 20000) el.textContent = el.textContent.slice(-12000);
   if (atEnd) el.scrollTop = el.scrollHeight;
 }
-const CTRL = ["btnFree", "btnImuCal", "btnImuZero", "frameSel", "btnCapScan", "btnRpmSet", "rpmTarget", "btnMotorOn", "btnMotorOff", "btnScan", "btnStop", "btnFlip", "btnExport", "btnSend", "btnTof", "btnFilter", "btnSweepApply", "rpmSlider", "elSlider", "swLoop"];
+const CTRL = ["btnImuCal", "btnImuZero", "frameSel", "btnMotorToggle", "rpmSlider", "pwmNum", "btnFlip", "btnExport", "btnSend", "btnTof", "btnFilter", "rsStart", "rsCalib"];
 function setConn(on, text) {
   S.connected = on;
+  if (!on && typeof Research !== "undefined" && Research.rec) Research.stop(true);
   $("dot").classList.toggle("on", on);
   $("connText").textContent = text;
   for (const id of CTRL) $(id).disabled = !on;
   $("btnMxRun").disabled = !on;
   $("btnConnect").textContent = S.port ? "Disconnect" : "Connect board";
+  if (typeof Research !== "undefined") Research.ui();
   $("btnDemo").textContent = S.demo ? "Stop demo" : "Demo (no hardware)";
 }
 function flash(t) { $("msg").textContent = t; clearTimeout(flash.t); flash.t = setTimeout(() => ($("msg").textContent = ""), 7000); }
@@ -307,6 +328,10 @@ function handleLine(line) {
   if (line.startsWith("@P,")) return handlePoint(line);
   if (line.startsWith("@S,")) return handleStatus(line);
   if (line.startsWith("@Q,")) return handleAttitude(line);
+  if (line.startsWith("@T,")) return Research.onT(line);
+  if (line.startsWith("@R,")) return Research.onR(line);
+  if (line.startsWith("@I,")) return Research.onI(line);
+  if (line.startsWith("@C,")) return Research.onC(line);
   if (/^scan refused|^SCAN aborted|^scan:/i.test(line)) flash(line);
   if (line.length) log(line);
 }
@@ -316,15 +341,10 @@ function handlePoint(line) {
   if (f.length < 12) return;
   const p = { t: performance.now(), tms: +f[1], x: +f[2], y: +f[3], z: +f[4], s: +f[5] & 1, r: +f[6], sig: +f[7], amb: +f[8], step: +f[9], az: +f[10], el: +f[11] };
   if (!isFinite(p.x + p.y + p.z)) return;
-  if (f.length >= 13) {  // firmware flags the points that belong to a running scan: exact, no status polling
-    S.hasSc = true;
-    const sc = f[12] === "1";
-    if (sc && !S.scanning) { if ($("capAuto").checked) S.scanPts = []; S.scanning = true; flash("scan capture started"); }
-    else if (!sc && S.scanning) { S.scanning = false; flash("scan capture finished: " + S.scanPts.length + " points kept (Save capture)"); }
-    p.sc = sc;
-  }
-  S.pts.push(p);
-  if (S.hasSc ? p.sc : S.scanning) { if (S.scanPts.length < MAX_CAP) S.scanPts.push(p); }
+  if (!(p.r >= S.minStartMm)) { S.nearDrop++; return; }   // min start distance: same rule for Live and Capture
+  S.pts.push(p);                                            // ONE pipeline: every point goes to both buffers
+  if (S.scanPts.length < MAX_CAP) S.scanPts.push(p);
+  else if (!S.capFullWarned) { S.capFullWarned = true; flash("capture buffer full (" + MAX_CAP + " points): Save capture, then Clear capture"); }
   if (S.pts.length > MAX_PTS) S.pts.splice(0, S.pts.length - MAX_PTS);
   S.last[p.s] = p;
   S.rateN++;
@@ -364,16 +384,8 @@ function handleStatus(line) {
   const f = line.split(",");
   if (f.length < 37) return;
   const st = parseStatus(f);
-  const wasScanning = S.scanning, nowScanning = st.scan === "SCANNING";
-  if (S.hasSc) { /* points carry the scan flag, nothing to do here */ }
-  else if (nowScanning && !wasScanning) {  // status arrives every 500 ms, so back-fill the points seen just before it
-    if ($("capAuto").checked) S.scanPts = [];
-    const t0 = performance.now() - 600;
-    for (const q of S.pts) if (q.t >= t0 && S.scanPts.length < MAX_CAP) S.scanPts.push(q);
-    flash("scan capture started");
-  } else if (!nowScanning && wasScanning) flash("scan capture finished: " + S.scanPts.length + " points kept (Save capture)");
-  if (!S.hasSc) S.scanning = nowScanning;
   S.st = st;
+  Research.onStatus(st);
   S.hist.push(st);
   if (S.hist.length > 800) S.hist.splice(0, S.hist.length - 800);
 
@@ -384,8 +396,6 @@ function handleStatus(line) {
   $("reed").textContent = st.reedIsr + " / " + st.loopMax + " µs";
   badge($("lock"), st.lock ? "locked" : "no lock", st.lock ? "ok" : "warn");
   badge($("mstate"), st.motor, st.motor === "RUN" ? "ok" : st.motor === "FAULT" ? "bad" : "warn");
-  $("scanState").textContent = st.scan;
-  $("step").textContent = (st.step > 0 ? st.step : "-") + " / " + st.nSteps;
   $("cloud").textContent = st.cloud + " / " + st.cap + " (" + st.cloudValid + ")";
   $("flip").textContent = st.flip ? "ON" : "off";
   [["A", st.A], ["B", st.B]].forEach(([k, t]) => {
@@ -397,17 +407,17 @@ function handleStatus(line) {
   });
   // keep the target slider in step with the board unless the user is dragging it
   updateImuCard(st);
-  $("ctlMode").textContent = st.manual ? "manual PWM" : "closed loop (target " + st.target.toFixed(0) + " RPM)";
-  if (performance.now() - S.lastUserRpm > 2000) { const pw = Math.max(0, Math.min(255, Math.round(st.duty * 2.55))); $("rpmSlider").value = pw; $("rpmVal").textContent = pw; }
+  S.motorOn = st.duty > 0.5;
+  $("btnMotorToggle").textContent = S.motorOn ? "Motor OFF" : "Motor ON";
+  $("btnMotorToggle").className = S.motorOn ? "danger" : "primary";
+  if (performance.now() - S.lastUserRpm > 2000) { const pw = Math.max(0, Math.min(255, Math.round(st.duty * 2.55))); $("rpmSlider").value = pw; $("pwmNum").value = pw; }
   if (st.hasCfg) {
     $("tfActive").textContent = "Active: " + MODES[st.mode] + ", " + st.budget + " ms / " + st.period + " ms, filter " + st.minR + "-" + st.maxR + " mm, min signal " + st.minSig;
-    $("axisAB").textContent = st.axis[0].toFixed(1) + "° / " + st.axis[1].toFixed(1) + "°";
-    $("swLoop").checked = st.sweep;
     if (S.firstStatus) {  // fill the inputs once from the board
       S.firstStatus = false;
       $("tfMode").value = MODES[st.mode]; $("tfBudget").value = st.budget; $("tfPeriod").value = st.period;
-      $("flMin").value = st.minR; $("flMax").value = st.maxR; $("flSig").value = st.minSig;
-      $("swDwell").value = st.dwell; $("swSettle").value = st.settle;
+      $("flMin").value = st.minR; $("flMax").value = st.maxR; $("flSig").value = st.minSig; $("flSigS").value = st.minSig;
+      syncMinStart("mm");
     }
   } else if (S.firstStatus) {
     S.firstStatus = false;
@@ -480,8 +490,7 @@ function finishCapture() {
   flash("saved " + name + " (" + got + " points" + (got === c.n ? "" : ", expected " + c.n) + ")");
   log("[gui] saved " + name + " (" + got + " points)");
 }
-function saveLivePly(pts, prefix) {
-  if (!pts.length) return flash("no points to save yet");
+function plyText(pts) {
   const L = ["ply", "format ascii 1.0", "comment view export (live buffer or scan capture), " + frameName() + ", X forward Y left Z up, metres",
     "comment sensor 0=A (orange) 1=B (blue); each point is the centre of a 27 deg FoV",
     "element vertex " + pts.length, "property float x", "property float y", "property float z",
@@ -493,8 +502,12 @@ function saveLivePly(pts, prefix) {
     L.push([p.x.toFixed(4), p.y.toFixed(4), p.z.toFixed(4), c[0], c[1], c[2], p.s, p.r, p.sig.toFixed(2), p.amb.toFixed(2),
       p.az.toFixed(1), p.el.toFixed(1), p.step, (p.tms / 1000).toFixed(3)].join(" "));
   }
+  return L.join("\n") + "\n";
+}
+function saveLivePly(pts, prefix) {
+  if (!pts.length) return flash("no points to save yet");
   const name = prefix + "_" + stamp() + ".ply";
-  download(name, L.join("\n") + "\n");
+  download(name, plyText(pts));
   flash("saved " + name + " (" + pts.length + " points)");
 }
 
@@ -547,7 +560,7 @@ async function disconnect(lost) {
   try { if (!lost && S.writer) { await S.writer.write(new TextEncoder().encode("stream off\nmonitor on\n")); } } catch (e) {}
   try { S.writer && S.writer.releaseLock(); } catch (e) {}
   try { port && (await port.close()); } catch (e) {}
-  S.port = null; S.writer = null; S.cap = null; S.scanning = false;
+  S.port = null; S.writer = null; S.cap = null;
   setConn(false, lost ? "connection lost" : "not connected");
 }
 
@@ -555,7 +568,7 @@ async function disconnect(lost) {
 const Sim = {
   timer: null, t: 0, rpm: 0, target: 100, motorOn: true, angle: 0, revs: 0, pulses: 0, runT: 0,
   att: { yaw: 0, pitch: 0, roll: 0 }, rock: false, room: false, yawZero: 0, calUntil: 0, free: false, freeEl: 0, manual: false, pwm: 0, mode: 1, budget: 33, period: 33, dwell: 2, settle: 200, minSig: 0, minR: 40, maxR: 3600,
-  steps: [-12, 0, 12], stepIdx: 0, revInStep: 0, hold: 0, scan: "idle", loop: false, flip: false,
+  raw: false, steps: [-12, 0, 12], stepIdx: 0, revInStep: 0, hold: 0, scan: "idle", loop: false, flip: false,
   next: [0, 16], cnt: [{ s: 0, v: 0 }, { s: 0, v: 0 }], lastS: 0, nextS: 0,
   start() {
     Object.assign(this, { t: 0, rpm: 0, angle: 0, revs: 0, pulses: 0, runT: 0, stepIdx: 0, revInStep: 0, scan: "idle", next: [0, 16], cnt: [{ s: 0, v: 0 }, { s: 0, v: 0 }], nextS: 0 });
@@ -612,11 +625,19 @@ const Sim = {
       else if (v[0] === "zero") { this.yawZero = this.att.yaw; this.say("imu zero: current heading is now yaw 0 deg"); }
       else this.say("IMU online (demo), 200 Hz | attitude roll " + this.att.roll.toFixed(1) + " pitch " + this.att.pitch.toFixed(1) + " yaw " + (this.att.yaw - this.yawZero).toFixed(1));
     }
+    else if (c === "rawlog") { this.raw = on; this.say("rawlog " + (on ? "ON" : "off") + " (@T raw ToF incl. invalid, @R reed pulses, @I IMU 50 Hz)"); if (on) this.calib(); }
+    else if (c === "calib") this.calib();
     else if (c === "flip") { this.flip = !this.flip; this.say("heading flipped by 180 deg"); }
     else if (c === "export") this.exportPly();
     else if (c === "help") this.say("(demo) commands: rpm, motor, scan, sweep, steps, dwell, settle, elev, filter, tofcfg, flip, export");
     else if (c === "monitor" || c === "stream" || c === "status" || c === "clear" || c === "duty" || c === "uart" || c === "i2c" || c === "tof") this.say("(demo) " + line);
     else if (c) this.say("error: unknown command, type 'help'");
+  },
+  calib() {
+    this.say("@C," + JSON.stringify({ frame: "X forward, Y left, Z up (vehicle)", pulses_per_rev: 2, rot_dir: 1, reed_az_deg: 0, rotor_axis_m: [0, 0, 0], fov_deg: 27,
+      tof: { mode: this.mode, budget_ms: this.budget, period_ms: this.period, i2c_hz: 400000 },
+      sensors: [{ addr: 48, mount_az_deg: 0, mount_el_deg: 11, radial_m: 0, z_m: 0, range_bias_mm: 0 }, { addr: 49, mount_az_deg: 180, mount_el_deg: 0, radial_m: 0, z_m: 0, range_bias_mm: 0 }],
+      imu: { enabled: 1, addr: 104, gyro_range_dps: 500, accel_range_g: 4, dlpf: 3, latency_us: 4800, mount: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], gyro_bias_dps: [0.12, -0.08, 0.05], cal_state: 2 } }));
   },
   exportPly() {
     const p = S.pts.slice(-300);
@@ -652,7 +673,17 @@ const Sim = {
     const dAng = this.rpm * 6 * dt / 1000;
     const a0 = this.angle; this.angle += dAng;
     const wraps = Math.floor(this.angle / 180) - Math.floor(a0 / 180);
-    if (wraps > 0) { this.pulses += wraps; if (this.pulses % 2 === 0) this.revs++; }
+    if (wraps > 0) {
+      for (let k = 0; k < wraps; k++) {
+        this.pulses++; if (this.pulses % 2 === 0) this.revs++;
+        if (this.raw) handleLine(["@R", Math.round(this.t * 1000), lock ? 1 : 0, 0, this.rpm.toFixed(2), this.rpm.toFixed(2), lock ? 1 : 0, this.pulses, this.flip ? 1 : 0].join(","));
+      }
+    }
+    if (this.raw) {   // @I at 50 Hz: gravity in the body frame from the simulated attitude + noise
+      const qh = this.attQ(), ab = Q.rot([qh[0], -qh[1], -qh[2], -qh[3]], [0, 0, 1]), n = () => (Math.random() - 0.5) * 0.01;
+      handleLine(["@I", Math.round(this.t * 1000), (ab[0] + n()).toFixed(4), (ab[1] + n()).toFixed(4), (ab[2] + n()).toFixed(4), (0.1 + n() * 20).toFixed(3), (-0.05 + n() * 20).toFixed(3), (0.02 + n() * 20).toFixed(3),
+        (31.5 + n() * 10).toFixed(2), ...qh.map(v => v.toFixed(4))].join(","));
+    }
     if (Math.floor(this.angle / 360) > Math.floor(a0 / 360)) {
       if (this.scan === "scan") {
         this.revInStep++;
@@ -678,6 +709,10 @@ const Sim = {
         this.cnt[s].s++;
         const attOk = !this.room || this.t >= this.calUntil;   // room frame needs a ready IMU
         const ok = inMode && rMm >= this.minR && rMm <= this.maxR && sig >= this.minSig && lock && attOk;
+        if (this.raw) {   // raw reading incl. invalid ones, like the firmware's @T line (board clock in us)
+          const tus = Math.round(this.t * 1000), stt = !inMode ? (Math.random() < 0.5 ? 7 : 4) : 0;
+          handleLine(["@T", tus, tus - 18000, s, Math.round(Math.max(0, rMm)), stt, sig.toFixed(3), (0.2 + Math.random() * 0.1).toFixed(3), stt === 0 ? 1 : 0].join(","));
+        }
         if (!inMode) continue;
         if (ok) {
           this.cnt[s].v++;
@@ -712,7 +747,7 @@ function startDemo() {
   $("demoImu").hidden = false;
   log("[gui] demo mode: simulated device, no hardware involved. Sensor noise and ranges here are made up.");
 }
-function stopDemo() { if (S.demo) { S.demo = false; S.scanning = false; $("demoImu").hidden = true; Sim.stop(); stopMatrix(); setConn(false, "not connected"); } }
+function stopDemo() { if (S.demo) { S.demo = false; $("demoImu").hidden = true; Sim.stop(); stopMatrix(); setConn(false, "not connected"); } }
 
 /* ---------------------------------------------------------------- metrics + datasheet */
 function sphereCov(arr) {  // share of 15-degree sphere cells (azimuth bins shrink toward the poles) holding at least one point
@@ -806,13 +841,12 @@ function updateMetrics() {
   if (flat && S.view !== "top") {
     fl.style.display = "block";
     fl.textContent = useCap
-      ? (room ? "Flat capture (elevation span " + span.toFixed(1) + "°): rotate the hub in roll/pitch while capturing to add height."
-              : "Flat capture (elevation span " + span.toFixed(1) + "°): it holds one elevation. Use Capture scan (elevation steps), set Hold elevation, or switch to Room frame and rotate the hub.")
-      : "Flat scan: elevation does not change (span " + span.toFixed(1) + "°). Use Hold elevation or Continuous 3D sweep, and check servo wiring and power.";
+      ? "Flat capture (elevation span " + span.toFixed(1) + "°): " + (room ? "tilt the hub in roll/pitch to add height." : "elevation comes from the MPU6050: wait for the IMU (Room frame) and tilt the hub.")
+      : "Flat view (elevation span " + span.toFixed(1) + "°): tilt or rotate the hub in pitch/roll; 3D elevation comes from the MPU6050.";
   } else fl.style.display = "none";
-  $("emptyCap").style.display = useCap && S.scanPts.length === 0 && !S.scanning ? "flex" : "none";
+  $("emptyCap").style.display = useCap && S.scanPts.length === 0 ? "flex" : "none";
   const cl = new Set(S.scanPts.map(p => p.step)).size;
-  $("capInfo").textContent = "capture: " + S.scanPts.length + " pts" + (S.scanPts.length ? ", " + cl + " layer(s), el span " + (Number.isFinite(span) && useCap ? span.toFixed(1) : (() => { let lo = Infinity, hi = -Infinity; for (const p of S.scanPts) { lo = Math.min(lo, p.el); hi = Math.max(hi, p.el); } return (hi - lo).toFixed(1); })()) + "°, sphere " + fx(sphereCov(S.scanPts), 0) + "%" : "") + (S.scanning ? " (capturing)" : "");
+  $("capInfo").textContent = "capture: " + S.scanPts.length + " pts" + (S.scanPts.length ? ", " + cl + " layer(s), el span " + (Number.isFinite(span) && useCap ? span.toFixed(1) : (() => { let lo = Infinity, hi = -Infinity; for (const p of S.scanPts) { lo = Math.min(lo, p.el); hi = Math.max(hi, p.el); } return (hi - lo).toFixed(1); })()) + "°, sphere " + fx(sphereCov(S.scanPts), 0) + "%" : "") + (S.nearDrop ? ", " + S.nearDrop + " below min start" : "");
   $("btInfo").textContent = flat ? "2D: elevation not changing" : "";
 }
 const COLS = [["n", "#"], ["time", "time"], ["pwm", "PWM 0-255"], ["ctl", "control"], ["rpm", "RPM meas (reed)"], ["mode", "mode"], ["budget", "budget ms"], ["period", "period ms"], ["dwell", "revs/step"],
@@ -980,7 +1014,7 @@ function draw() {
       ctx.fillRect(q[0] - size / 2, q[1] - size / 2, size, size);
     }
   }
-  $("capN").textContent = S.scanPts.length + (S.scanning ? " (capturing)" : "");
+  $("capN").textContent = S.scanPts.length;
   for (let s = 0; s < 2; s++) {
     const p = S.last[s]; if (!p || now - p.t > 1500) continue;
     const c = COLORS[s], o = proj(0, 0, 0.1, v, sc), q = proj(p.x, p.y, p.z, v, sc);
@@ -1027,70 +1061,53 @@ cv.addEventListener("wheel", e => { if (S.view === "3d") { e.preventDefault(); S
 
 function throttle(fn, ms) { let t = null, last; return (...a) => { last = a; if (!t) t = setTimeout(() => { t = null; fn(...last); }, ms); }; }
 const sendRpm = throttle(() => send("pwm " + $("rpmSlider").value), 150);
-$("rpmSlider").addEventListener("input", () => { S.lastUserRpm = performance.now(); $("rpmVal").textContent = $("rpmSlider").value; sendRpm(); });
-$("rpmSlider").addEventListener("change", () => { S.lastUserRpm = performance.now(); send("pwm " + $("rpmSlider").value); });
-$("btnRpmSet").addEventListener("click", async () => { const v = Math.round(+$("rpmTarget").value); if (!(v >= 20 && v <= 350)) return flash("RPM target must be 20..350"); await send("pwm auto"); await send("rpm " + v); });
-const sendElev = throttle(() => send("elev " + $("elSlider").value), 250);
-$("elSlider").addEventListener("input", () => { $("elVal").textContent = $("elSlider").value + "°"; sendElev(); });
-$("elSlider").addEventListener("change", () => send("elev " + $("elSlider").value));
-
-$("tfSame").addEventListener("change", () => ($("tfPeriod").disabled = $("tfSame").checked));
-$("tfBudget").addEventListener("input", () => { if ($("tfSame").checked) $("tfPeriod").value = $("tfBudget").value; });
-$("tfPeriod").disabled = true;
-document.querySelectorAll("[data-preset]").forEach(b => b.addEventListener("click", () => {
-  const [m, bud] = b.dataset.preset.split(",");
-  $("tfMode").value = m; $("tfBudget").value = bud; $("tfPeriod").value = bud; $("tfSame").checked = true; $("tfPeriod").disabled = true;
-}));
+function setPwm(v, now) {   // slider + number box -> one open-loop PWM command
+  v = Math.max(0, Math.min(255, Math.round(+v || 0)));
+  S.lastUserRpm = performance.now(); $("rpmSlider").value = v; $("pwmNum").value = v;
+  if (v > 0) S.lastPwm = v;
+  now ? send("pwm " + v) : sendRpm();
+}
+$("rpmSlider").addEventListener("input", () => setPwm($("rpmSlider").value, false));
+$("rpmSlider").addEventListener("change", () => setPwm($("rpmSlider").value, true));
+$("pwmNum").addEventListener("input", () => setPwm($("pwmNum").value, false));
+$("pwmNum").addEventListener("change", () => setPwm($("pwmNum").value, true));
+$("btnMotorToggle").addEventListener("click", () => {   // single Motor ON / OFF: open loop at the slider value, 0 when off
+  if (S.motorOn) { setPwm(0, true); return; }
+  setPwm(+$("rpmSlider").value > 0 ? $("rpmSlider").value : S.lastPwm, true);
+});
 $("btnTof").addEventListener("click", () => {
   const m = $("tfMode").value, b = +$("tfBudget").value, p = $("tfSame").checked ? b : +$("tfPeriod").value;
   if (!(b >= MIN_BUDGET[m])) return flash("budget must be at least " + MIN_BUDGET[m] + " ms in " + m + " mode");
   if (!(p >= b)) return flash("period must be at least the budget");
   send("tofcfg " + m + " " + b + " " + p);
 });
+function syncMinStart(from) {   // cm box and mm box are the same value
+  if (from === "cm") $("flMin").value = Math.round(+$("flMinCm").value * 10);
+  $("flMinCm").value = (+$("flMin").value / 10).toFixed(1).replace(/\.0$/, "");
+  $("flMinMm").textContent = "= " + Math.round(+$("flMin").value) + " mm";
+  S.minStartMm = Math.max(0, +$("flMin").value || 0);
+}
+$("flMinCm").addEventListener("input", () => syncMinStart("cm"));
+$("flMin").addEventListener("input", () => syncMinStart("mm"));
+$("flSigS").addEventListener("input", () => { $("flSig").value = $("flSigS").value; });
+$("flSig").addEventListener("input", () => { $("flSigS").value = Math.min(20, +$("flSig").value || 0); });
 $("btnFilter").addEventListener("click", () => {
   const a = +$("flMin").value, b = +$("flMax").value, s = +$("flSig").value;
   if (!(a >= 0 && b > a && b <= 4000 && s >= 0)) return flash("need 0 <= min < max <= 4000 and signal >= 0");
   send("filter " + a + " " + b + " " + s);
 });
-$("btnSweepApply").addEventListener("click", async () => {
-  const lo = +$("swMin").value, hi = +$("swMax").value, n = Math.round(+$("swN").value);
-  if (!(n >= 1 && n <= 16) || hi < lo) return flash("need 1..16 steps and from <= to");
-  const steps = n === 1 ? [lo] : Array.from({ length: n }, (_, i) => +(lo + (hi - lo) * i / (n - 1)).toFixed(1));
-  await send("steps " + steps.join(" "));
-  await send("dwell " + Math.max(1, Math.round(+$("swDwell").value)));
-  await send("settle " + Math.max(0, Math.round(+$("swSettle").value)));
-});
-$("swLoop").addEventListener("change", () => send("sweep " + ($("swLoop").checked ? "on" : "off")));
 
 $("btnConnect").addEventListener("click", () => (S.port ? disconnect(false) : connect()));
 for (const [id, key] of [["dmYaw", "yaw"], ["dmPitch", "pitch"], ["dmRoll", "roll"]])
   $(id).addEventListener("input", () => { Sim.att[key] = +$(id).value; $(id + "V").textContent = $(id).value + "°"; });
 $("dmRock").addEventListener("change", () => (Sim.rock = $("dmRock").checked));
 $("btnDemo").addEventListener("click", () => (S.demo ? stopDemo() : startDemo()));
-$("btnMotorOn").addEventListener("click", () => send("motor on"));
-$("btnMotorOff").addEventListener("click", () => send("motor off"));
-$("btnScan").addEventListener("click", () => send("scan"));
-$("btnStop").addEventListener("click", () => send("scan stop"));
 $("btnFlip").addEventListener("click", () => send("flip"));
 $("btnExport").addEventListener("click", () => send("export ply"));
 $("btnSave").addEventListener("click", () => saveLivePly(S.pts, "live"));
 $("btnSaveCap").addEventListener("click", () => saveLivePly(S.scanPts, "capture"));
 $("btnClearCap").addEventListener("click", () => { S.scanPts = []; });
 $("btnSaveCap2").addEventListener("click", () => saveLivePly(S.scanPts, "capture"));
-function capWatch() {  // tell the user when a capture was requested but nothing arrives
-  setTimeout(() => {
-    if (S.scanPts.length === 0 && S.connected) {
-      const st = S.st;
-      flash("No scan points after 4 s: " + (st && !st.lock ? "rotor is not locked" : st && st.scan !== "SCANNING" ? "the board did not start the scan (see the console)" : "no valid ToF readings (check valid %, range filter and signal)"));
-    }
-  }, 4000);
-}
-$("btnCapScan").addEventListener("click", async () => {  // one click: show the capture view, empty it, run one scan
-  $("dataMode").value = "capture"; S.scanPts = [];
-  await send("sweep off"); await send("scan");
-  flash("scan requested, waiting for points ... (needs rotor lock)");
-  capWatch();
-});
 $("btnSend").addEventListener("click", () => { const v = $("cmd").value.trim(); if (v) { send(v); $("cmd").value = ""; } });
 $("cmd").addEventListener("keydown", e => { if (e.key === "Enter") $("btnSend").click(); });
 $("btnAddRow").addEventListener("click", () => {
@@ -1103,14 +1120,212 @@ $("btnMxRun").addEventListener("click", runMatrix);
 $("frameSel").addEventListener("change", () => send("frame " + $("frameSel").value));
 $("btnImuCal").addEventListener("click", () => { flash("keep the hub completely still for 2 s"); send("imu cal"); });
 $("btnImuZero").addEventListener("click", () => send("imu zero"));
-$("btnFree").addEventListener("click", async () => {   // endless scan at the held elevation, moved by hand, ended with Stop
-  $("dataMode").value = "capture"; S.scanPts = [];
-  await send("sweep off"); await send("scan free " + $("elSlider").value);
-  flash("free capture: move the hub, press Stop to end (needs rotor lock)");
-  capWatch();
-});
 $("btnMxStop").addEventListener("click", stopMatrix);
 navigator.serial && navigator.serial.addEventListener("disconnect", () => { if (S.port) disconnect(true); });
+
+/* ---------------------------------------------------------------- research recorder (sections 1-7) + synchronized export */
+// All device lines carry the board clock in microseconds (esp_timer, one clock for ToF, reed, IMU), so the files line up on t_us.
+// t_host_ms (browser clock, epoch ms) is stored too, and clock_offset_ms in the metadata maps one clock to the other.
+const Research = {
+  rec: false, t0: 0, t1: 0, CAP: 400000, tof: [], imu: [], rot: [], gt: [], calib: null, capped: {}, off: { n: 0, min: Infinity, max: -Infinity, sum: 0 },
+  ag: null,
+  newAgg() {
+    const w = () => ({ n: 0, sum: 0, sq: 0 });
+    return { tof: [0, 1].map(() => ({ n: 0, valid: 0, st: {}, rng: w(), sig: w(), amb: w(), dt: w(), last: 0, first: 0 })),
+      rot: { n: 0, acc: 0, rej: 0, lock: 0, rpm: w(), dt: w(), lastAcc: 0, flips: 0, lastFlip: -1 },
+      imu: { n: 0, an: w(), g: [w(), w(), w()], temp: w(), first: 0, last: 0, rmin: 1e9, rmax: -1e9, pmin: 1e9, pmax: -1e9 } };
+  },
+  add(w, v) { w.n++; w.sum += v; w.sq += v * v; },
+  mean(w) { return w.n ? w.sum / w.n : NaN; },
+  sd(w) { return w.n > 1 ? Math.sqrt(Math.max(0, (w.sq - w.sum * w.sum / w.n) / (w.n - 1))) : NaN; },
+  hostMs() { return performance.timeOrigin + performance.now(); },
+  push(arr, row, name) {
+    if (arr.length >= this.CAP) { if (!this.capped[name]) { this.capped[name] = true; flash("research buffer '" + name + "' is full (" + this.CAP + " rows): export, then clear"); } return false; }
+    arr.push(row); return true;
+  },
+  clock(hostMs, tUs) { const d = hostMs - tUs / 1000, o = this.off; o.n++; o.sum += d; if (d < o.min) o.min = d; if (d > o.max) o.max = d; },
+  start() {
+    if (this.rec) return;
+    if (!$("exId").value) $("exId").value = "exp-" + stamp();
+    if (!this.ag) this.ag = this.newAgg();
+    this.rec = true; this.t0 = this.t0 || this.hostMs(); this.t1 = 0;
+    send("rawlog on"); this.ui(); flash("research recording started (@T raw ToF, @R reed pulses, @I IMU)");
+  },
+  stop(silent) {
+    if (!this.rec) return;
+    this.rec = false; this.t1 = this.hostMs();
+    if (!silent && S.connected) send("rawlog off");
+    this.ui();
+  },
+  clear() { this.stop(); this.tof = []; this.imu = []; this.rot = []; this.capped = {}; this.ag = this.newAgg(); this.off = { n: 0, min: Infinity, max: -Infinity, sum: 0 }; this.t0 = 0; this.t1 = 0; this.refresh(); },
+  onT(line) {   // @T,t_ready_us,t_mid_us,sensor,range_mm,status,signal,ambient,valid
+    if (!this.rec) return;
+    const f = line.split(","); if (f.length < 9) return;
+    const h = this.hostMs(), tr = +f[1], s = +f[3] & 1, st = +f[5], valid = +f[8], rng = +f[4];
+    if (!this.push(this.tof, [h, tr, +f[2], s, rng, st, +f[6], +f[7], valid], "tof")) return;
+    this.clock(h, tr);
+    const a = this.ag.tof[s]; a.n++; if (valid) { a.valid++; this.add(a.rng, rng); }
+    a.st[st] = (a.st[st] || 0) + 1; this.add(a.sig, +f[6]); this.add(a.amb, +f[7]);
+    if (a.last) this.add(a.dt, (tr - a.last) / 1000); else a.first = tr;
+    a.last = tr;
+  },
+  onR(line) {   // @R,t_us,accepted,rejected,rpm_inst,rpm_filt,locked,slot,heading_flip
+    if (!this.rec) return;
+    const f = line.split(","); if (f.length < 9) return;
+    const h = this.hostMs(), t = +f[1], acc = +f[2], flip = +f[8];
+    if (!this.push(this.rot, [0, h, t, acc, +f[3], +f[4], +f[5], +f[6], +f[7], flip, "", "", "", ""], "rotor")) return;
+    this.clock(h, t);
+    const a = this.ag.rot; a.n++; a.acc += acc; a.rej += +f[3]; a.lock += +f[6];
+    if (acc && +f[6]) this.add(a.rpm, +f[5]);
+    if (acc) { if (a.lastAcc) this.add(a.dt, (t - a.lastAcc) / 1000); a.lastAcc = t; }
+    if (a.lastFlip >= 0 && flip !== a.lastFlip) a.flips++;
+    a.lastFlip = flip;
+  },
+  onI(line) {   // @I,t_us,ax,ay,az,gx,gy,gz,temp,qw,qx,qy,qz
+    if (!this.rec) return;
+    const f = line.split(","); if (f.length < 13) return;
+    const v = f.slice(1).map(Number); if (v.some(x => !isFinite(x))) return;
+    const h = this.hostMs(), e = eulerDeg([v[8], v[9], v[10], v[11]]);
+    if (!this.push(this.imu, [h, ...v, e[0], e[1], e[2]], "imu")) return;
+    this.clock(h, v[0]);
+    const a = this.ag.imu; a.n++; if (!a.first) a.first = v[0]; a.last = v[0];
+    this.add(a.an, Math.hypot(v[1], v[2], v[3]));
+    for (let k = 0; k < 3; k++) this.add(a.g[k], v[4 + k]);
+    this.add(a.temp, v[7]); a.rmin = Math.min(a.rmin, e[0]); a.rmax = Math.max(a.rmax, e[0]); a.pmin = Math.min(a.pmin, e[1]); a.pmax = Math.max(a.pmax, e[1]);
+  },
+  onC(line) {   // @C,{json}
+    try { this.calib = JSON.parse(line.slice(3)); $("rsCalibTxt").value = JSON.stringify(this.calib, null, 1); flash("calibration read from the board"); }
+    catch (e) { flash("calibration line could not be parsed"); }
+  },
+  onStatus(st) {   // 2 Hz motor / rotor state, kept in the same file as the pulses
+    if (!this.rec) return;
+    this.push(this.rot, [1, this.hostMs(), Math.round(st.t * 1e6), "", "", "", "", st.lock ? 1 : 0, "", st.flip ? 1 : 0, st.duty, st.pulses, st.revs, st.motor], "rotor");
+  },
+  ui() {
+    $("rsStart").disabled = !S.connected || this.rec; $("rsStop").disabled = !this.rec; $("rsCalib").disabled = !S.connected;
+    $("rsStart").textContent = this.rec ? "Recording ..." : "Start recording";
+  },
+  /* ---- metrics (section 7) as structured data + text */
+  metrics() {
+    const a = this.ag || this.newAgg(), m = { tof: [], rotor: {}, imu: {}, cloud: {}, ground_truth_rows: this.gt.length };
+    for (let s = 0; s < 2; s++) {
+      const t = a.tof[s], span = (t.last - t.first) / 1e6;
+      m.tof.push({ sensor: "AB"[s], samples: t.n, valid_pct: t.n ? 100 * t.valid / t.n : NaN, wrap_pct: t.n ? 100 * (t.st[7] || 0) / t.n : NaN,
+        status_counts: t.st, range_mean_mm: this.mean(t.rng), range_sd_mm: this.sd(t.rng), signal_mean_mcps: this.mean(t.sig), ambient_mean_mcps: this.mean(t.amb),
+        rate_hz: span > 0 ? (t.n - 1) / span : NaN, period_mean_ms: this.mean(t.dt), period_jitter_sd_ms: this.sd(t.dt) });
+    }
+    const r = a.rot, y = a.imu;
+    m.rotor = { pulses: r.n, accepted_pct: r.n ? 100 * r.acc / r.n : NaN, rejected_pct: r.n ? 100 * r.rej / r.n : NaN, locked_pct: r.n ? 100 * r.lock / r.n : NaN,
+      rpm_mean: this.mean(r.rpm), rpm_sd: this.sd(r.rpm), half_turn_interval_mean_ms: this.mean(r.dt), half_turn_interval_sd_ms: this.sd(r.dt), heading_flip_changes: r.flips,
+      phase_note: "2 magnets 180 deg apart: phase known modulo 180 deg" };
+    const sp = (y.last - y.first) / 1e6;
+    m.imu = { samples: y.n, rate_hz: sp > 0 ? (y.n - 1) / sp : NaN, accel_norm_mean_g: this.mean(y.an), accel_norm_sd_g: this.sd(y.an),
+      gyro_mean_dps: y.g.map(w => this.mean(w)), gyro_sd_dps: y.g.map(w => this.sd(w)), temp_mean_c: this.mean(y.temp),
+      roll_range_deg: y.n ? [y.rmin, y.rmax] : null, pitch_range_deg: y.n ? [y.pmin, y.pmax] : null };
+    const c = S.scanPts; let lo = Infinity, hi = -Infinity; for (const p of c) { lo = Math.min(lo, p.el); hi = Math.max(hi, p.el); }
+    m.cloud = { capture_points: c.length, live_points: S.pts.length, below_min_start_dropped: S.nearDrop, min_start_mm: S.minStartMm, elevation_span_deg: c.length ? hi - lo : NaN, sphere_coverage_pct: sphereCov(c) };
+    return m;
+  },
+  offset() { const o = this.off; return o.n ? { clock_offset_ms: o.min, clock_offset_mean_ms: o.sum / o.n, clock_offset_spread_ms: o.max - o.min, n: o.n } : null; },
+  refresh() {
+    if ($("bt-research").hidden) return;
+    const m = this.metrics(), f = (v, d) => fx(v, d == null ? 1 : d);
+    $("rsInfo").textContent = (this.rec ? "RECORDING " : "stopped ") + "| tof " + this.tof.length + " imu " + this.imu.length + " rotor " + this.rot.length + " gt " + this.gt.length;
+    $("rsTof").textContent = m.tof.map(t => "ToF " + t.sensor + ": " + t.samples + " readings, valid " + f(t.valid_pct) + " %, WRAP " + f(t.wrap_pct) + " %, rate " + f(t.rate_hz) + " Hz (period " + f(t.period_mean_ms) + " ± " + f(t.period_jitter_sd_ms, 2) + " ms), range " + f(t.range_mean_mm) + " ± " + f(t.range_sd_mm) + " mm, signal " + f(t.signal_mean_mcps, 2) + ", ambient " + f(t.ambient_mean_mcps, 2) + "\n    statuses " + JSON.stringify(t.status_counts)).join("\n") || "no data";
+    const r = m.rotor;
+    $("rsRotor").textContent = "pulses " + r.pulses + " (accepted " + f(r.accepted_pct) + " %, rejected " + f(r.rejected_pct) + " %, locked " + f(r.locked_pct) + " %)\nRPM " + f(r.rpm_mean) + " ± " + f(r.rpm_sd, 2) + ", half-turn interval " + f(r.half_turn_interval_mean_ms) + " ± " + f(r.half_turn_interval_sd_ms, 2) + " ms, heading-flip changes " + r.heading_flip_changes;
+    const y = m.imu, last = this.imu[this.imu.length - 1];
+    $("rsImu").textContent = "samples " + y.samples + ", rate " + f(y.rate_hz) + " Hz, |a| " + f(y.accel_norm_mean_g, 3) + " ± " + f(y.accel_norm_sd_g, 4) + " g, gyro mean " + y.gyro_mean_dps.map(v => f(v, 2)).join(" / ") + " dps, temp " + f(y.temp_mean_c) + " °C" +
+      (last ? "\nlast: a " + [1, 2, 3].map(i => last[i].toFixed(3)).join(" ") + " g, g " + [4, 5, 6].map(i => last[i].toFixed(2)).join(" ") + " dps, roll/pitch/yaw " + [13, 14, 15].map(i => last[i].toFixed(1)).join(" / ") + " °" : "");
+    const c = m.cloud, o = this.offset();
+    $("rsMetrics").textContent = "ToF A/B valid " + m.tof.map(t => f(t.valid_pct)).join(" / ") + " %, WRAP " + m.tof.map(t => f(t.wrap_pct)).join(" / ") + " %, rate " + m.tof.map(t => f(t.rate_hz)).join(" / ") + " Hz\n" +
+      "range σ A/B " + m.tof.map(t => f(t.range_sd_mm)).join(" / ") + " mm (meaningful only for a static scene)\n" +
+      "rotor RPM " + f(r.rpm_mean) + " ± " + f(r.rpm_sd, 2) + ", pulse accept " + f(r.accepted_pct) + " %\n" +
+      "IMU rate " + f(y.rate_hz) + " Hz, |a| " + f(y.accel_norm_mean_g, 3) + " g (1.000 expected at rest)\n" +
+      "cloud: capture " + c.capture_points + " pts, live " + c.live_points + ", elevation span " + f(c.elevation_span_deg) + "°, sphere coverage " + f(c.sphere_coverage_pct, 0) + " %, dropped below min start " + c.below_min_start_dropped + "\n" +
+      "ground-truth rows " + m.ground_truth_rows + (o ? "\nclock: host − device = " + o.clock_offset_ms.toFixed(1) + " ms (spread " + o.clock_offset_spread_ms.toFixed(1) + " ms)" : "");
+    $("gtCount").textContent = this.gt.length + " rows";
+  },
+  /* ---- ground truth */
+  gtAdd(row) { this.gt.push(row); this.refresh(); },
+  devEst(hostMs) { const o = this.offset(); return o ? Math.round((hostMs - o.clock_offset_ms) * 1000) : ""; },
+  /* ---- files */
+  csvCell(v) { if (v == null) return ""; const t = String(v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; },
+  csv(head, rows) { return head.join(",") + "\n" + rows.map(r => r.map(v => this.csvCell(v)).join(",")).join("\n") + (rows.length ? "\n" : ""); },
+  files() {
+    const ex = { id: $("exId").value || "exp-" + stamp(), operator: $("exOp").value, environment: $("exEnv").value, target: $("exTarget").value, surface_lighting: $("exSurf").value, notes: $("exNotes").value };
+    const o = this.offset(), st = S.st, m = this.metrics(), now = this.hostMs();
+    const tof = this.csv(["t_host_ms", "t_ready_us", "t_mid_us", "sensor", "range_mm", "status", "status_name", "signal_mcps", "ambient_mcps", "valid"],
+      this.tof.map(r => [r[0].toFixed(1), r[1], r[2], "AB"[r[3]], r[4], r[5], RS[r[5]] || r[5], r[6], r[7], r[8]]));
+    const imu = this.csv(["t_host_ms", "t_us", "ax_g", "ay_g", "az_g", "gx_dps", "gy_dps", "gz_dps", "temp_c", "qw", "qx", "qy", "qz", "roll_deg", "pitch_deg", "yaw_deg"],
+      this.imu.map(r => [r[0].toFixed(1), r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], r[12], r[13].toFixed(2), r[14].toFixed(2), r[15].toFixed(2)]));
+    const rot = this.csv(["kind", "t_host_ms", "t_us", "accepted", "rejected", "rpm_inst", "rpm_filt", "locked", "half_turn_slot", "heading_flip", "duty_pct", "pulses_total", "revs_total", "motor_state"],
+      this.rot.map(r => [r[0] ? "status" : "pulse", r[1].toFixed(1), ...r.slice(2)]));
+    const gt = this.csv(["t_host_ms", "t_device_us_est", "x_m", "y_m", "z_m", "yaw_deg", "speed_mps", "note"], this.gt.map(r => [r.h.toFixed(1), this.devEst(r.h), r.x, r.y, r.z, r.yaw, r.spd, r.note]));
+    const meta = { schema: "lidar-research/1", generated_utc: new Date(now).toISOString(), experiment: ex,
+      recording: { start_utc: this.t0 ? new Date(this.t0).toISOString() : null, stop_utc: this.t1 ? new Date(this.t1).toISOString() : null, duration_s: this.t0 ? ((this.t1 || now) - this.t0) / 1000 : 0 },
+      time_sync: { device_clock: "t_us / t_ready_us / t_mid_us = board esp_timer microseconds, one clock for ToF, reed and IMU", host_clock: "t_host_ms = browser epoch ms at line arrival", offset: o },
+      device: st ? { tof_mode: MODES[st.mode], budget_ms: st.budget, period_ms: st.period, range_filter_mm: [st.minR, st.maxR], min_signal_mcps: st.minSig, frame: frameName() } : null,
+      row_counts: { tof_measurements: this.tof.length, imu_data: this.imu.length, rotor_motor_data: this.rot.length, ground_truth: this.gt.length, point_cloud: S.scanPts.length || S.pts.length },
+      truncated_buffers: Object.keys(this.capped), research_metrics: m, files: ["tof_measurements.csv", "imu_data.csv", "rotor_motor_data.csv", "ground_truth.csv", "experiment_metadata.json", "calibration.json", "point_cloud.ply"] };
+    const cal = { fixed_vehicle_frame: "X forward, Y left, Z up", firmware_reported: this.calib, user_notes: $("rsCalibNotes").value,
+      gui: { min_start_mm: S.minStartMm }, note: this.calib ? "firmware_reported comes from the board's @C line" : "no @C line received: press Read calibration with the board connected" };
+    const pts = S.scanPts.length ? S.scanPts : S.pts;
+    return { "tof_measurements.csv": tof, "imu_data.csv": imu, "rotor_motor_data.csv": rot, "ground_truth.csv": gt,
+      "experiment_metadata.json": JSON.stringify(meta, null, 1), "calibration.json": JSON.stringify(cal, null, 1), "point_cloud.ply": pts.length ? plyText(pts) : "ply\nformat ascii 1.0\nelement vertex 0\nproperty float x\nproperty float y\nproperty float z\nend_header\n" };
+  },
+};
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(b) { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function zipStore(files) {   // minimal ZIP writer (no compression), enough for any unzip tool
+  const enc = new TextEncoder(), d = new Date(), parts = [], cen = []; let off = 0;
+  const dt = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1), dd = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  for (const [name, text] of Object.entries(files)) {
+    const nb = enc.encode(name), data = enc.encode(text), crc = crc32(data);
+    const h = new DataView(new ArrayBuffer(30)); h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true);
+    h.setUint16(10, dt, true); h.setUint16(12, dd, true); h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, nb.length, true); h.setUint16(28, 0, true);
+    parts.push(new Uint8Array(h.buffer), nb, data);
+    const c = new DataView(new ArrayBuffer(46)); c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true);
+    c.setUint16(12, dt, true); c.setUint16(14, dd, true); c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, nb.length, true); c.setUint32(42, off, true);
+    cen.push(new Uint8Array(c.buffer), nb);
+    off += 30 + nb.length + data.length;
+  }
+  const cs = cen.reduce((a, b) => a + b.length, 0), e = new DataView(new ArrayBuffer(22)), n = Object.keys(files).length;
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, n, true); e.setUint16(10, n, true); e.setUint32(12, cs, true); e.setUint32(16, off, true);
+  return new Blob([...parts, ...cen, new Uint8Array(e.buffer)], { type: "application/zip" });
+}
+function downloadBlob(name, blob) {
+  const url = URL.createObjectURL(blob), a = document.createElement("a");
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+$("rsStart").addEventListener("click", () => Research.start());
+$("rsStop").addEventListener("click", () => Research.stop());
+$("rsCalib").addEventListener("click", () => send("calib"));
+$("rsClear").addEventListener("click", () => Research.clear());
+$("rsZip").addEventListener("click", () => {
+  const files = Research.files(), id = ($("exId").value || "lidar").replace(/[^\w.-]+/g, "_");
+  downloadBlob(id + "_research.zip", zipStore(files)); flash("saved " + id + "_research.zip (7 files)");
+});
+$("rsSep").addEventListener("click", async () => {
+  const files = Research.files();
+  for (const [name, text] of Object.entries(files)) { download(name, text, name.endsWith(".json") ? "application/json" : "text/plain"); await sleep(250); }
+});
+$("gtAdd").addEventListener("click", () => {
+  const v = id => ($(id).value === "" ? "" : +$(id).value);
+  Research.gtAdd({ h: Research.hostMs(), x: v("gtX"), y: v("gtY"), z: v("gtZ"), yaw: v("gtYaw"), spd: v("gtSpd"), note: $("gtNote").value });
+});
+$("gtImport").addEventListener("click", () => {
+  let n = 0;
+  for (const line of $("gtPaste").value.split(/\n/)) {
+    const f = line.split(",").map(x => x.trim()); if (f.length < 6 || f[0].toLowerCase().startsWith("t_")) continue;
+    Research.gt.push({ h: f[0] === "" ? Research.hostMs() : +f[0], x: f[1], y: f[2], z: f[3], yaw: f[4], spd: f[5], note: f.slice(6).join(",") }); n++;
+  }
+  flash(n + " ground-truth rows imported"); Research.refresh();
+});
+$("gtClear").addEventListener("click", () => { Research.gt = []; Research.refresh(); });
+for (const id of ["exId", "exOp", "exEnv", "exTarget", "exSurf", "exNotes", "rsCalibNotes"]) $(id).addEventListener("change", () => { try { localStorage.setItem("lidar_" + id, $(id).value); } catch (e) {} });
+for (const id of ["exOp", "exEnv", "exTarget", "exSurf"]) { try { const v = localStorage.getItem("lidar_" + id); if (v) $(id).value = v; } catch (e) {} }
+setInterval(() => Research.refresh(), 1000);
 
 setConn(false, "not connected");
 if (!("serial" in navigator)) flash("This browser has no Web Serial. Use Chrome or Edge on a desktop (Demo still works).");

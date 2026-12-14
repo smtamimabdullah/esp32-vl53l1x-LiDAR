@@ -198,8 +198,9 @@ bool TofArray::poll(int64_t now, lidar::TofSample& out) {
       continue;
     }
     const int64_t tReady = esp_timer_get_time();
-    d.read(false);
+    d.read(false);  // burst-reads the result block and clears the interrupt (also for WRAP / other bad statuses)
     if (d.last_status != 0) {
+      d.writeReg(VL53L1X::SYSTEM__INTERRUPT_CLEAR, 0x01);  // transfer failed: clear the interrupt anyway so the next cycle is armed, no stall
       st_[i].i2cErrors++;
       if (++consecErr_[i] == 3) bus_->recover();
       if (consecErr_[i] >= 5) markOffline(i, tReady);

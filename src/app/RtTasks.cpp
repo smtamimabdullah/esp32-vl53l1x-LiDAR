@@ -43,12 +43,14 @@ void tofTask(void*) {
 // ---- core 0: the reed ISR is attached HERE, so the GPIO interrupt service runs on core 0, away from
 // the ToF task and the loop. The ISR only stamps esp_timer and writes a ring (see ReedSwitch).
 void ioTask(void*) {
-  g_ctx.reed->begin(cfg::kPinReed, cfg::kReedDebounceUs, cfg::kReedFallingEdge);
+  g_ctx.reed->begin(cfg::kPinReed, cfg::kReedDebounceUs, cfg::kReedFallingEdge, cfg::kReedBlankUs);
   g_ioReady = true;
   int64_t lastWake = 0;
   for (;;) {
     trackGap(lastWake, g_stats.ioMaxGapUs);
-    g_ctx.imu->update(esp_timer_get_time());
+    const int64_t nowUs = esp_timer_get_time();
+    g_ctx.reed->service(nowUs);  // end of the reed blanking window
+    g_ctx.imu->update(nowUs);
     vTaskDelay(1);  // wake every ms; Mpu6050::poll() keeps the exact 200 Hz cadence from the microsecond clock
   }
 }

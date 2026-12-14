@@ -42,6 +42,8 @@ class App {
   void printStatus(int64_t now);
   void emitStatusLine(int64_t now);
   void emitAttitudeLine(int64_t now);
+  void emitCalibLine();
+  void pumpImuLog();
 
   // console
   void execute(const lidar::Command& c, int64_t now);
@@ -88,6 +90,7 @@ class App {
   int64_t lastRampUs_ = 0;
   int64_t lastAttUs_ = 0;
   bool frameUserSet_ = false;
+  bool rawlog_ = false;  // research streams @T / @R / @I (command "rawlog on")
   float rampedDuty_ = 0.f;
   uint32_t maxLoopUs_ = 0;
   char line_[96];

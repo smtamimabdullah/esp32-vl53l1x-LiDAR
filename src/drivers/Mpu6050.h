@@ -12,6 +12,7 @@ struct ImuSample {
   int64_t tUs = 0;  // time of the I2C read (esp_timer microseconds)
   float g[3] = {};
   float a[3] = {};
+  float tempC = 0.f;  // die temperature (datasheet: raw / 340 + 36.53)
 };
 
 // Minimal MPU6050 driver (register map from the datasheet): wake, set DLPF and ranges, burst-read 14 bytes.

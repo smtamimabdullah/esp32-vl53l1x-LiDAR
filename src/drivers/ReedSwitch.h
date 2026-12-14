@@ -9,7 +9,9 @@ namespace drivers {
 // serial output) never loses or distorts a pulse time.
 class ReedSwitch {
  public:
-  void begin(int pin, uint32_t debounceUs, bool fallingEdge);
+  void begin(int pin, uint32_t debounceUs, bool fallingEdge, uint32_t blankUs = 0);
+  // IO task, every ms: re-enable the pin interrupt once the blanking window after the last edge is over.
+  void service(int64_t nowUs);
   bool pop(int64_t& tUs);            // oldest unread debounced pulse, false if none
   bool pinLow() const;               // instantaneous level, for the status line
   uint32_t isrCount() const { return isrCount_; }        // every edge seen
@@ -25,6 +27,9 @@ class ReedSwitch {
   int64_t debounceUs_ = 3000;
   volatile int64_t buf_[kDepth];
   volatile uint8_t head_ = 0, tail_ = 0;
+  int64_t blankUs_ = 0;
+  volatile int64_t edgeUs_ = 0;
+  volatile bool masked_ = false;
   volatile int64_t lastUs_ = INT64_MIN / 2;
   volatile uint32_t isrCount_ = 0, bounce_ = 0, overflow_ = 0;
   portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;

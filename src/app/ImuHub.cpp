@@ -101,6 +101,15 @@ void ImuHub::update(int64_t now) {
     const float dps2rad = lidar::kDegToRad;
     filter_.update(dt, s.g[0] - bias_[0] * dps2rad, s.g[1] - bias_[1] * dps2rad, s.g[2] - bias_[2] * dps2rad, s.a[0],
                    s.a[1], s.a[2]);
+    if (cfg::kImuLogDecim > 0 && ++logN_ % (uint32_t)cfg::kImuLogDecim == 0) {
+      ImuLogRec r;
+      r.tUs = s.tUs;
+      for (int k = 0; k < 3; ++k) { r.a[k] = s.a[k]; r.g[k] = gDps[k]; }
+      r.tempC = s.tempC;
+      const lidar::Quat oq = filter_.output();
+      r.q[0] = oq.w; r.q[1] = oq.x; r.q[2] = oq.y; r.q[3] = oq.z;
+      log_.push(r);  // full ring just drops the record
+    }
     if (filter_.initialised()) {
       portENTER_CRITICAL(&mux_);
       hist_.push(tSample, filter_.output());

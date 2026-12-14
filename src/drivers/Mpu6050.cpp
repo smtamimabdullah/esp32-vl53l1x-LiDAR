@@ -107,6 +107,7 @@ bool Mpu6050::poll(int64_t now, ImuSample& out) {
   auto s16 = [&](int i) { return (int16_t)((b[i] << 8) | b[i + 1]); };
   const float a[3] = {s16(0) * aScale_, s16(2) * aScale_, s16(4) * aScale_};
   const float g[3] = {s16(8) * gScale_, s16(10) * gScale_, s16(12) * gScale_};  // bytes 6-7 are temperature
+  out.tempC = (float)s16(6) / 340.0f + 36.53f;
   out.tUs = tStart;  // not `now`: the bus wait may have been long
   for (int i = 0; i < 3; ++i) {
     out.a[i] = mount_[i][0] * a[0] + mount_[i][1] * a[1] + mount_[i][2] * a[2];

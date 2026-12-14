@@ -138,6 +138,13 @@ void App::pumpReed(int64_t now) {
   int64_t t;
   while (reed_.pop(t)) {
     const lidar::PulseResult r = tracker_.onRawPulse(t);
+    if (rawlog_) {  // t_us, accepted, rejected, rpm inst, rpm filtered, locked, half-turn slot of the first event (-1 none), heading flip
+      char b[120];
+      const int n = snprintf(b, sizeof(b), "@R,%lld,%d,%d,%.2f,%.2f,%d,%ld,%d\n", (long long)t, r.accepted ? 1 : 0, r.rejected ? 1 : 0,
+                             (double)tracker_.rpmInstant(), (double)tracker_.rpmFiltered(), tracker_.locked() ? 1 : 0,
+                             r.nEvents ? (long)r.events[0].slot : -1L, engine_.headingFlipped() ? 1 : 0);
+      if (n > 0 && canPrint((size_t)n)) io::tx::write((const uint8_t*)b, (size_t)n);
+    }
     if (r.lockGained) say("ROTOR locked: %.1f RPM", (double)tracker_.rpmFiltered());
     if (r.lockLost) say("ROTOR lock lost (implausible gap)");
     for (int k = 0; k < r.nEvents; ++k) engine_.onPulse(r.events[k]);
@@ -150,7 +157,16 @@ void App::pumpTof(int64_t now) {
   (void)now;
   lidar::TofSample s;
   int guard = 16;  // bounded work per loop iteration; the ToF task fills the ring independently
-  while (guard-- > 0 && rt::tofRing().pop(s)) engine_.onSample(s);
+  while (guard-- > 0 && rt::tofRing().pop(s)) {
+    if (rawlog_) {  // every reading, valid or not: t_ready_us, t_mid_us, sensor, range mm, status, signal, ambient, valid
+      char b[128];
+      const int n = snprintf(b, sizeof(b), "@T,%lld,%lld,%u,%u,%u,%.3f,%.3f,%d\n", (long long)s.tReadyUs, (long long)s.tMidUs,
+                             (unsigned)s.sensor, (unsigned)s.rangeMm, (unsigned)s.status, (double)s.signalMcps,
+                             (double)s.ambientMcps, s.valid ? 1 : 0);
+      if (n > 0 && canPrint((size_t)n)) io::tx::write((const uint8_t*)b, (size_t)n);
+    }
+    engine_.onSample(s);
+  }
 }
 
 void App::runMotor(int64_t now) {
@@ -350,6 +366,12 @@ void App::execute(const Command& c, int64_t now) {
           c.flag && imu_.calState() != 2 ? "; gyro bias NOT calibrated, run 'imu cal' with the hub still" : "");
       break;
     case T::Imu: imuCommand((int)c.values[0], now); break;
+    case T::Rawlog:
+      rawlog_ = c.flag;
+      say("rawlog %s (@T raw ToF incl. invalid, @R reed pulses, @I IMU 50 Hz)", c.flag ? "ON" : "off");
+      if (c.flag) emitCalibLine();
+      break;
+    case T::Calib: emitCalibLine(); break;
     case T::Steps: {
       if (c.nValues < 1 || c.nValues > (int)ScanEngine::kMaxSteps) { say("steps: 1..%u values", (unsigned)ScanEngine::kMaxSteps); break; }
       engine_.setSteps(c.values, (size_t)c.nValues);
@@ -541,6 +563,46 @@ void App::emitStatusLine(int64_t now) {
   if (n > 0 && canPrint(n)) io::tx::write((const uint8_t*)buf, n);
 }
 
+void App::pumpImuLog() {
+  ImuLogRec r;
+  int guard = 8;
+  while (guard-- > 0 && imu_.popLog(r)) {
+    if (!rawlog_) continue;  // always drained so the ring never holds stale data
+    char b[200];
+    const int n = snprintf(b, sizeof(b), "@I,%lld,%.4f,%.4f,%.4f,%.3f,%.3f,%.3f,%.2f,%.4f,%.4f,%.4f,%.4f\n", (long long)r.tUs,
+                           (double)r.a[0], (double)r.a[1], (double)r.a[2], (double)r.g[0], (double)r.g[1], (double)r.g[2],
+                           (double)r.tempC, (double)r.q[0], (double)r.q[1], (double)r.q[2], (double)r.q[3]);
+    if (n > 0 && canPrint((size_t)n)) io::tx::write((const uint8_t*)b, (size_t)n);
+  }
+}
+
+// One-line JSON with everything the fixed vehicle frame calibration consists of (values from config.h + the live gyro bias).
+void App::emitCalibLine() {
+  char b[1100];
+  const float* gb = imu_.biasDps();
+  const drivers::TofConfig& tc = tof_.config();
+  int n = snprintf(b, sizeof(b),
+                   "@C,{\"frame\":\"X forward, Y left, Z up (vehicle)\",\"pulses_per_rev\":2,\"rot_dir\":%d,\"reed_az_deg\":%.2f,"
+                   "\"rotor_axis_m\":[%.4f,%.4f,%.4f],\"fov_deg\":%.1f,\"tof\":{\"mode\":%u,\"budget_ms\":%lu,\"period_ms\":%lu,\"i2c_hz\":%lu},"
+                   "\"sensors\":[",
+                   cfg::kRotationDir, (double)cfg::kReedAzimuthDeg, (double)cfg::kRotorAxisXM, (double)cfg::kRotorAxisYM,
+                   (double)cfg::kRotorAxisZM, (double)cfg::kTofFovDeg, (unsigned)tc.mode, (unsigned long)(tc.budgetUs / 1000),
+                   (unsigned long)tc.periodMs, (unsigned long)cfg::kI2cClockHz);
+  for (int i = 0; i < cfg::kNumSensors && n > 0 && (size_t)n < sizeof(b); ++i)
+    n += snprintf(b + n, sizeof(b) - (size_t)n, "%s{\"addr\":%u,\"mount_az_deg\":%.2f,\"mount_el_deg\":%.2f,\"radial_m\":%.4f,\"z_m\":%.4f,\"range_bias_mm\":%.1f}",
+                  i ? "," : "", (unsigned)cfg::kTofAddr[i], (double)cfg::kSensorMountAzDeg[i], (double)cfg::kSensorMountElevDeg[i],
+                  (double)cfg::kSensorRadialM[i], (double)cfg::kSensorZM[i], (double)cfg::kSensorRangeBiasMm[i]);
+  if (n > 0 && (size_t)n < sizeof(b))
+    n += snprintf(b + n, sizeof(b) - (size_t)n,
+                  "],\"imu\":{\"enabled\":%d,\"addr\":%u,\"gyro_range_dps\":%d,\"accel_range_g\":%d,\"dlpf\":%u,\"latency_us\":%lu,"
+                  "\"mount\":[[%g,%g,%g],[%g,%g,%g],[%g,%g,%g]],\"gyro_bias_dps\":[%.4f,%.4f,%.4f],\"cal_state\":%d}}\n",
+                  cfg::kEnableImu ? 1 : 0, (unsigned)cfg::kImuAddr, cfg::kImuGyroRangeDps, cfg::kImuAccelRangeG, (unsigned)cfg::kImuDlpf,
+                  (unsigned long)cfg::kImuLatencyUs, (double)cfg::kImuMount[0][0], (double)cfg::kImuMount[0][1], (double)cfg::kImuMount[0][2],
+                  (double)cfg::kImuMount[1][0], (double)cfg::kImuMount[1][1], (double)cfg::kImuMount[1][2], (double)cfg::kImuMount[2][0],
+                  (double)cfg::kImuMount[2][1], (double)cfg::kImuMount[2][2], (double)gb[0], (double)gb[1], (double)gb[2], imu_.calState());
+  if (n > 0 && (size_t)n < sizeof(b) && canPrint((size_t)n)) io::tx::write((const uint8_t*)b, (size_t)n);
+}
+
 void App::emitAttitudeLine(int64_t now) {
   const lidar::Quat q = imu_.attitude();
   char buf[96];
@@ -565,6 +627,7 @@ void App::update() {
   pumpReed(now);            // 1) timestamped reed pulses first: rotor phase must be current
   //                        (IMU attitude history is produced by the IO task on core 0)
   elev_.update(now);        // 2) servo slew / settling state machine
+  pumpImuLog();
   pumpTof(now);             // 3) ToF samples are fused with the phase interpolated at their own timestamp
   runMotor(now);            // 4) speed control
   handleScanEvents(now);

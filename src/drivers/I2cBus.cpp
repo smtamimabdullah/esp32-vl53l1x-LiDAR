@@ -14,6 +14,7 @@ void I2cBus::begin(TwoWire& w, int sda, int scl, uint32_t hz, uint16_t timeoutMs
   timeoutMs_ = timeoutMs;
   if (!mtx_) mtx_ = xSemaphoreCreateMutex();  // mutex: priority inheritance, so a low-priority holder cannot starve the ToF task
   w_->begin(sda_, scl_, hz_);
+  w_->setClock(hz_);  // 400 kHz (kI2cClockHz), explicit
   w_->setTimeOut(timeoutMs_);
 }
 
@@ -57,6 +58,7 @@ bool I2cBus::recover() {
   pinMode(sda_, INPUT_PULLUP);
   const bool free = digitalRead(sda_) == HIGH;
   w_->begin(sda_, scl_, hz_);
+  w_->setClock(hz_);
   w_->setTimeOut(timeoutMs_);
   return free;
 }

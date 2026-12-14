@@ -51,6 +51,7 @@ constexpr bool     kStoreInvalidPoints = false; // true: keep invalid readings i
 
 // ---- Reed switch / rotor timing ---------------------------------------------------
 constexpr bool     kReedFallingEdge = true;     // INPUT_PULLUP, switch closes to GND -> FALLING edge
+constexpr uint32_t kReedBlankUs = 1500;         // after EVERY edge the GPIO interrupt is masked for this long (re-enabled by the IO task, <= 1 ms later): bounce bursts no longer fire ISRs at all
 constexpr uint32_t kReedDebounceUs = 20000;     // hard ISR debounce. 350 RPM = 85 ms between pulses, so up to ~40 ms is safe; 20 ms swallows reed chatter / motor EMI bursts (was 3 ms: 14000 edges for 630 pulses)
 constexpr float    kReedMinIntervalFrac = 0.5f; // after lock: reject pulses closer than 50 % of expected interval
 constexpr float    kReedMissedTolerance = 0.3f; // gap ~ integer multiple (+-0.3) of expected -> missed pulse(s) re-inserted
@@ -155,6 +156,7 @@ constexpr float    kImuKi = 0.02f;
 constexpr uint32_t kImuHoldUs = 80000;          // newest attitude may stand in for a ToF sample up to this old (was 40 ms: any short bus stall blanked the cloud)
 constexpr float    kImuMaxDtS = 0.25f;          // longest gap the filter still integrates over (was 50 ms: a stall lost the rotation)
 constexpr bool     kAutoRoomFrame = true;       // switch to the gravity-aligned ROOM frame as soon as the IMU is ready, so pitch/roll rotate the cloud. "frame vehicle" overrides
+constexpr int      kImuLogDecim = 4;            // research log ("rawlog on"): every 4th IMU sample = 50 Hz @I lines
 constexpr float    kImuAccelGate = 0.25f;       // ignore the accelerometer when | |a| - 1 g | is larger
 
 // ---- Real-time architecture (dual core) --------------------------------------------------------
