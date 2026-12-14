@@ -164,7 +164,28 @@ void App::pumpTof(int64_t now) {
                              (double)s.ambientMcps, s.valid ? 1 : 0, (unsigned)s.zone);
       if (n > 0 && canPrint((size_t)n)) io::tx::write((const uint8_t*)b, (size_t)n);
     }
-    if (!settling(now)) engine_.onSample(s);  // the first seconds after the motor starts are not used for the cloud (rotor still accelerating)
+    if (settling(now)) continue;  // the first seconds after the motor starts are not used for the cloud (rotor still accelerating)
+    if (!cfg::kExactAzimuth) { engine_.onSample(s); continue; }
+    if (pendCount_ == kPendCap) {  // queue full: release the oldest with extrapolated azimuth
+      engine_.onSample(pend_[pendHead_]);
+      pendHead_ = (pendHead_ + 1) % kPendCap;
+      --pendCount_;
+    }
+    pend_[(pendHead_ + pendCount_) % kPendCap] = s;
+    ++pendCount_;
+  }
+  if (!cfg::kExactAzimuth) return;
+  // Release in order: a sample is ready when a pulse newer than its mid-time is known (exact interpolation),
+  // or when it has waited too long (fallback to extrapolation).
+  const float half = tracker_.halfPeriodUs();
+  const int64_t maxWait = (int64_t)(cfg::kExactMaxWaitSlots * (half > 0.f ? half : 1.0e6f)) + cfg::kExactMarginUs;
+  const int64_t newest = tracker_.newestPulseUs();
+  while (pendCount_ > 0) {
+    const lidar::TofSample& f = pend_[pendHead_];
+    if (!(newest > f.tMidUs) && now - f.tMidUs <= maxWait) break;
+    engine_.onSample(f);
+    pendHead_ = (pendHead_ + 1) % kPendCap;
+    --pendCount_;
   }
 }
 

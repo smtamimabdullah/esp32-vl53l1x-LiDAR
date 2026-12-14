@@ -86,6 +86,25 @@ static void testRotor1() {
   CHECK(fabsf(t.rpmInstant() - 100.f) < 0.5f, "rpm after miss %f", t.rpmInstant());
 }
 
+static void testExactAzimuth() {
+  printf("[exact vs causal azimuth, speed changing 5%%/rev]\n");
+  RotorParams rp; rp.pulsesPerRev = 1; rp.lockIntervals = 2;
+  RotorTracker t(rp);
+  int64_t tp = 1000000, rev = 600000;
+  int64_t pulses[12];
+  for (int i = 0; i < 12; ++i) { pulses[i] = tp; tp += rev; rev = (int64_t)(rev * (i % 2 ? 0.95 : 1.05)); }
+  for (int i = 0; i < 9; ++i) t.onRawPulse(pulses[i]);
+  // sample in the middle of interval 8 (pulses[8]..pulses[9]); true angle is linear in time
+  const int64_t ts = pulses[8] + (pulses[9] - pulses[8]) * 3 / 10;
+  const float truth = 360.f * 0.3f;
+  const float causal = t.angleAt(ts).phaseDeg;
+  t.onRawPulse(pulses[9]);
+  CHECK(t.newestPulseUs() == pulses[9], "newestPulseUs");
+  const float exact = t.angleAt(ts).phaseDeg;
+  CHECK(fabsf(exact - truth) < 0.5f, "exact %f vs %f", exact, truth);
+  CHECK(fabsf(causal - truth) > fabsf(exact - truth), "causal err %f > exact err %f", fabsf(causal - truth), fabsf(exact - truth));
+}
+
 static void testRotor() {
   printf("[rotor tracker, two magnets]\n");
   RotorParams rp2;
@@ -777,6 +796,7 @@ int main() {
   testParser();
   testTextStream();
   testRotor1();
+  testExactAzimuth();
   testRotor();
   testGeometry();
   testMotor();

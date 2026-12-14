@@ -348,7 +348,8 @@ function handlePoint(line) {
   const f = line.split(",");
   if (f.length < 12) return;
   const p = { t: performance.now(), tms: +f[1], x: +f[2], y: +f[3], z: +f[4], s: +f[5] & 1, r: +f[6], sig: +f[7], amb: +f[8], step: +f[9], az: +f[10], el: +f[11] };
-  if (!isFinite(p.x + p.y + p.z)) return;
+  if (!isFinite(p.x + p.y + p.z) || !(Math.abs(p.x) < 100 && Math.abs(p.y) < 100 && Math.abs(p.z) < 100) || !(p.r >= 0 && p.r <= 65535) || !(p.sig >= 0 && p.sig < 1000) ||
+      !(p.amb >= 0 && p.amb < 1000) || !(Number.isInteger(p.step) && p.step >= 0 && p.step <= 255) || !(p.az >= 0 && p.az <= 360) || !(p.el >= -90 && p.el <= 90) || !(p.s === 0 || p.s === 1)) { S.badPts = (S.badPts || 0) + 1; return; }
   if (!(p.r >= S.minStartMm)) { S.nearDrop++; return; }   // min start distance: same rule for Live and Capture
   S.pts.push(p);                                            // ONE pipeline: every point goes to both buffers
   if (S.scanPts.length < MAX_CAP) S.scanPts.push(p);
@@ -527,6 +528,8 @@ function saveLivePly(pts, prefix) {
 
 /* ---------------------------------------------------------------- serial */
 async function send(cmd) {
+  if (Research.rec && /^(tofcfg|roi|zones|filter|rpm|pwm|motor|frame)\b/.test(cmd)) setTimeout(() => Research.noteConfig(cmd), 0);   // after the fields were updated
+
   if (S.demo) { log("> " + cmd); Sim.cmd(cmd); return; }
   if (!S.writer) return;
   log("> " + cmd);
@@ -1216,6 +1219,7 @@ const Research = {
     if (!$("exId").value) $("exId").value = "exp-" + stamp();
     if (!this.ag) this.ag = this.newAgg();
     this.rec = true; this.t0 = this.t0 || this.hostMs(); this.t1 = 0;
+    this.noteConfig("recording started");
     send("rawlog on"); this.ui(); flash("research recording started (@T raw ToF, @R reed pulses, @I IMU)");
   },
   stop(silent) {
@@ -1231,7 +1235,7 @@ const Research = {
     const h = this.hostMs(), tr = +f[1], s = +f[3] & 1, st = +f[5], valid = +f[8], rng = +f[4], zone = f.length > 9 ? +f[9] : 0;
     // a USB byte drop can splice two lines together: reject anything physically impossible instead of recording it
     if ((f.length !== 9 && f.length !== 10) || !(zone === 0 || zone === 1) || !(+f[3] === 0 || +f[3] === 1) || !(rng >= 0 && rng <= 65535) || !(st >= 0 && st <= 255) || !(+f[6] >= 0 && +f[6] < 1000) || !(+f[7] >= 0 && +f[7] < 1000) || !(valid === 0 || valid === 1) || !isFinite(tr)) { this.bad++; return; }
-    if (!this.push(this.tof, [h, tr, +f[2], s, rng, st, +f[6], +f[7], valid, zone], "tof")) return;
+    if (!this.push(this.tof, [h, tr, +f[2], s, rng, st, +f[6], +f[7], valid, zone, this.cfgId], "tof")) return;
     this.clock(h, tr);
     const a = this.ag.tof[s]; a.n++; if (valid) { a.valid++; this.add(a.rng, rng); }
     a.st[st] = (a.st[st] || 0) + 1; this.add(a.sig, +f[6]); this.add(a.amb, +f[7]);
@@ -1263,13 +1267,21 @@ const Research = {
     for (let k = 0; k < 3; k++) this.add(a.g[k], v[4 + k]);
     this.add(a.temp, v[7]); a.rmin = Math.min(a.rmin, e[0]); a.rmax = Math.max(a.rmax, e[0]); a.pmin = Math.min(a.pmin, e[1]); a.pmax = Math.max(a.pmax, e[1]);
   },
+  cfgId: 0, cfgLog: [],
+  noteConfig(why) {   // every setting change gets an id; each ToF row carries the id that was active when it arrived
+    const g = id => { const e = $(id); return e ? e.value : null; };
+    this.cfgId++;
+    this.cfgLog.push({ config_id: this.cfgId, t_host_ms: Math.round(this.hostMs()), reason: why, tof_mode: g("tfMode"), budget_ms: +g("tfBudget"), period_ms: +g("tfPeriod"),
+      roi: [+g("roiW"), +g("roiH"), +g("roiC")], zone_b: g("zoneB"), zone_split_deg: g("zoneSplit"), min_range_mm: +g("flMin"), max_range_mm: +g("flMax"), min_signal_mcps: +g("flSig"),
+      target_rpm: +g("tgtRpm"), pwm: g("rpmSlider"), point_frame: g("frameSel") });
+  },
   onC(line) {   // @C,{json}
     try { this.calib = JSON.parse(line.slice(3)); $("rsCalibTxt").value = JSON.stringify(this.calib, null, 1); flash("calibration read from the board"); }
     catch (e) { flash("calibration line could not be parsed"); }
   },
   onStatus(st) {   // 2 Hz motor / rotor state, kept in the same file as the pulses
     if (!this.rec) return;
-    if (!(st.duty >= 0 && st.duty <= 100) || !(st.revs <= st.pulses + 1)) { this.bad++; return; }
+    if (!(st.duty >= 0 && st.duty <= 100) || !(st.revs <= st.pulses + 1) || !["OFF", "KICK", "SETTLE", "SPINUP", "RUN", "MANUAL", "FAULT"].includes(st.motor)) { this.bad++; return; }
     this.push(this.rot, [1, this.hostMs(), Math.round(st.t * 1e6), "", "", "", "", st.lock ? 1 : 0, "", st.flip ? 1 : 0, st.duty, st.pulses, st.revs, st.motor], "rotor");
   },
   ui() {
@@ -1326,8 +1338,8 @@ const Research = {
   files() {
     const ex = { id: $("exId").value || "exp-" + stamp(), operator: $("exOp").value, environment: $("exEnv").value, target: $("exTarget").value, surface_lighting: $("exSurf").value, notes: $("exNotes").value };
     const o = this.offset(), st = S.st, m = this.metrics(), now = this.hostMs();
-    const tof = this.csv(["t_host_ms", "t_ready_us", "t_mid_us", "sensor", "range_mm", "status", "status_name", "signal_mcps", "ambient_mcps", "valid", "zone"],
-      this.tof.map(r => [r[0].toFixed(1), r[1], r[2], "AB"[r[3]], r[4], r[5], RS[r[5]] || r[5], r[6], r[7], r[8], "AB"[r[9] || 0]]));
+    const tof = this.csv(["t_host_ms", "t_ready_us", "t_mid_us", "sensor", "range_mm", "status", "status_name", "signal_mcps", "ambient_mcps", "valid", "zone_id", "config_id"],
+      this.tof.map(r => [r[0].toFixed(1), r[1], r[2], "AB"[r[3]], r[4], r[5], RS[r[5]] || r[5], r[6], r[7], r[8], r[9] || 0, r[10] || 0]));
     const imu = this.csv(["t_host_ms", "t_us", "ax_g", "ay_g", "az_g", "gx_dps", "gy_dps", "gz_dps", "temp_c", "qw", "qx", "qy", "qz", "roll_deg", "pitch_deg", "yaw_deg"],
       this.imu.map(r => [r[0].toFixed(1), r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], r[12], r[13].toFixed(2), r[14].toFixed(2), r[15].toFixed(2)]));
     const rot = this.csv(["kind", "t_host_ms", "t_us", "accepted", "rejected", "rpm_inst", "rpm_filt", "locked", "pulse_slot", "heading_flip", "duty_pct", "pulses_total", "revs_total", "motor_state"],
@@ -1338,7 +1350,7 @@ const Research = {
       time_sync: { device_clock: "t_us / t_ready_us / t_mid_us = board esp_timer microseconds, one clock for ToF, reed and IMU", host_clock: "t_host_ms = browser epoch ms at line arrival", offset: o },
       device: st ? { tof_mode: MODES[st.mode], budget_ms: st.budget, period_ms: st.period, range_filter_mm: [st.minR, st.maxR], min_signal_mcps: st.minSig, frame: frameName() } : null,
       row_counts: { tof_measurements: this.tof.length, imu_data: this.imu.length, rotor_motor_data: this.rot.length, ground_truth: this.gt.length, point_cloud: S.scanPts.length || S.pts.length },
-      truncated_buffers: Object.keys(this.capped), research_metrics: m, files: ["tof_measurements.csv", "imu_data.csv", "rotor_motor_data.csv", "ground_truth.csv", "experiment_metadata.json", "calibration.json", "point_cloud.ply"] };
+      truncated_buffers: Object.keys(this.capped), config_log: this.cfgLog, research_metrics: m, files: ["tof_measurements.csv", "imu_data.csv", "rotor_motor_data.csv", "ground_truth.csv", "experiment_metadata.json", "calibration.json", "point_cloud.ply"] };
     const cal = { fixed_vehicle_frame: "X forward, Y left, Z up", firmware_reported: this.calib, user_notes: $("rsCalibNotes").value,
       gui: { min_start_mm: S.minStartMm }, note: this.calib ? "firmware_reported comes from the board's @C line" : "no @C line received: press Read calibration with the board connected" };
     const pts = S.scanPts.length ? S.scanPts : S.pts;

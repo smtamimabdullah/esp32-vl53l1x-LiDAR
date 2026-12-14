@@ -315,3 +315,20 @@ The VL53L1X has ONE histogram for the whole ROI, so it always returns one distan
 - Points per second per sensor do not increase on the VL53L1X; zones only interleave two azimuths.
 - `roi` / `zones` are refused while a scan runs; the dashboard Default button restores 8 x 8 at 199 and one zone.
 - Not tested on the board. Host tests cover the commands only.
+
+## 20. Research export changes (Dec 2026)
+- `tof_measurements.csv`: `zone_id` is 0/1 (the ROI zone of the reading; always 0 unless `zones` is on, it is NOT the sensor) and `config_id`. `experiment_metadata.json` has `config_log`: one entry per setting change (id, host time, ToF mode, budget, period, ROI, zone B, range filter, min signal, target RPM, PWM, point frame). Compare windows by `config_id`, not by guessing from time.
+- Stricter filters in the dashboard: status rows must carry a known motor state, points must have a sane range / az / el / integer step 0..255 (a spliced serial line used to leave `680339927` in the PLY `step` property).
+
+## 21. Exact azimuth (delay-and-interpolate) and sensor radial offset
+
+Box test finding: azimuth extrapolated from the previous revolution had SD ~31 deg error when the speed changed
+between revolutions (offline reed-timeline azimuth gave a clean box). Now each ToF sample waits in a 128-entry queue
+until a reed pulse NEWER than its mid-time is known, then its azimuth is interpolated between two real pulses.
+- Latency: up to one revolution (~0.6 s at 100 RPM). Cloud points appear that much later.
+- Fallback to extrapolation: no newer pulse within `kExactMaxWaitSlots` (1.6) slot-periods + 50 ms, or queue full. [ASSUMED values]
+- Switch: `cfg::kExactAzimuth` in config.h (compile-time). `@T` raw log is unaffected (logged before the delay).
+- `kSensorRadialM` is still {0,0}: MEASURE the distance from each sensor window to the rotation axis and set it
+  (the box data suggests ~0.02 m, inferred, not measured).
+- Use "Hold target RPM" while scanning; changing PWM during a scan smears the cloud.
+- Not tested on the real board.

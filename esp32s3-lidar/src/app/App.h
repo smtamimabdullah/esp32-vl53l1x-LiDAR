@@ -69,6 +69,9 @@ class App {
   io::UartStream uart_;
   io::SerialStream stream_;
 
+  static constexpr int kPendCap = 128;
+  lidar::TofSample pend_[kPendCap];
+  int pendHead_ = 0, pendCount_ = 0;
   lidar::RotorTracker tracker_;
   lidar::MotorControl motor_;
   lidar::ElevationScanner elev_;

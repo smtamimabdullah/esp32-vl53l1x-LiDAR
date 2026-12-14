@@ -70,6 +70,7 @@ class RotorTracker {
   uint32_t missedCount() const { return missed_; }
   uint32_t lockLossCount() const { return lockLoss_; }
   float halfPeriodUs() const { return predHalfUs_; }
+  int64_t newestPulseUs() const { return n_ ? hist_[head_].t : 0; }   // time of the newest accepted pulse (0 = none)
 
   // Rotor phase at an arbitrary (past or present) time. Needs lock.
   RotorAngle angleAt(int64_t tUs) const;

@@ -196,4 +196,12 @@ static_assert(!kImuSeparateBus || (kPinImuSda >= 0 && kPinImuScl >= 0), "kImuSep
 constexpr bool     kEnableUartStream = false;
 constexpr uint32_t kUartBaud = 921600;
 
+// ---- Exact azimuth (delay-and-interpolate) -------------------------------------------------
+// A ToF sample waits until the NEXT reed pulse after its timestamp is known, so its azimuth is interpolated between two
+// real pulses instead of extrapolated from the previous revolution. Costs <= 1 slot of latency. Falls back to extrapolation
+// if no newer pulse arrives within kExactMaxWaitSlots slot-periods (+ margin) or the queue is full.
+constexpr bool     kExactAzimuth = true;
+constexpr float    kExactMaxWaitSlots = 1.6f;   // [ASSUMED]
+constexpr int64_t  kExactMarginUs = 50000;      // [ASSUMED]
+
 }  // namespace cfg
