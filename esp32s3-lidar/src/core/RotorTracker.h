@@ -3,13 +3,15 @@
 
 namespace lidar {
 
-// Two identical magnets 180 deg apart -> the reed switch only tells the rotor phase
-// MODULO 180 deg. This class keeps a timeline of pulses ("slots", one slot = half a
-// turn), measures RPM (30 / interval_s) and interpolates the phase inside a slot.
-// The slot parity (slot & 1) is an ARBITRARY, unresolved index - never a unique
-// 360 deg reference. Because the two ToF sensors are mounted 180 deg apart, a wrong
-// parity only rotates the whole cloud rigidly by 180 deg about the rotor axis.
+// The reed switch marks the rotor once per magnet. This class keeps a timeline of pulses
+// ("slots", one slot = 360/pulsesPerRev degrees), measures RPM (60 / (N * interval_s)) and
+// interpolates the phase inside a slot.
+//  * pulsesPerRev = 1 (one magnet, default): every pulse is the same rotor angle -> unique heading.
+//  * pulsesPerRev = 2 (two magnets 180 deg apart): the slot parity (slot & 1) is an ARBITRARY,
+//    unresolved index; a wrong parity only rotates the whole cloud by 180 deg.
+// Internally "half" / "interval" always means the time between two consecutive pulses.
 struct RotorParams {
+  int pulsesPerRev = 1;
   float minIntervalFrac = 0.5f;   // (locked) reject pulses closer than this fraction of the expected interval
   float missedTolerance = 0.3f;   // gap within +-tol of an integer multiple of expected -> re-insert missed pulses
   float lockTolerance = 0.30f;
@@ -38,9 +40,9 @@ struct PulseResult {
 
 struct RotorAngle {
   bool valid = false;
-  float phaseDeg = 0.f;      // 0..180 inside the current half turn
-  uint32_t slot = 0;         // half-turn index (parity ambiguous)
-  float halfPeriodUs = 0.f;
+  float phaseDeg = 0.f;      // 0..slotDeg inside the current slot (slotDeg = 360 / pulsesPerRev)
+  uint32_t slot = 0;         // pulse index (with 2 magnets its parity is ambiguous)
+  float halfPeriodUs = 0.f;  // time between two pulses
   float omegaDps = 0.f;      // deg/s
 };
 
@@ -57,11 +59,13 @@ class RotorTracker {
 
   bool locked() const { return locked_; }
   bool rpmValid(int64_t nowUs) const;
-  float rpmInstant() const { return instRpm_; }   // 30 / latest_interval_s
+  float rpmInstant() const { return instRpm_; }   // 60 / (N * latest_interval_s)
   float rpmFiltered() const { return filtRpm_; }
   uint32_t pulseCount() const { return pulses_; }       // accepted physical pulses
-  uint32_t slotCount() const { return slotCount_; }     // half turns incl. re-inserted
-  uint32_t revolutions() const { return slotCount_ / 2; }
+  uint32_t slotCount() const { return slotCount_; }     // pulses incl. re-inserted
+  uint32_t revolutions() const { return slotCount_ / (uint32_t)(p_.pulsesPerRev < 1 ? 1 : p_.pulsesPerRev); }
+  int pulsesPerRev() const { return p_.pulsesPerRev < 1 ? 1 : p_.pulsesPerRev; }
+  float slotDeg() const { return 360.f / (float)pulsesPerRev(); }
   uint32_t rejectedCount() const { return rejected_; }
   uint32_t missedCount() const { return missed_; }
   uint32_t lockLossCount() const { return lockLoss_; }

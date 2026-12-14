@@ -5,7 +5,7 @@
 
 namespace drivers {
 
-static_assert(cfg::kTofPeriodMs * 1000UL >= cfg::kTofTimingBudgetUs, "ToF period must be >= timing budget");
+static_assert(cfg::kTofPeriodMs * 1000UL >= cfg::kTofTimingBudgetUs + cfg::kTofPeriodMarginMs * 1000UL, "ToF period must be >= timing budget + kTofPeriodMarginMs");
 static_assert(cfg::kTofDistanceMode >= 0 && cfg::kTofDistanceMode <= 2, "distance mode 0..2");
 
 TofArray::TofArray() { devMtx_ = xSemaphoreCreateMutex(); }
@@ -68,7 +68,7 @@ bool TofArray::initOne(int i, int64_t nowUs) {
       if (ok) ok = d.setMeasurementTimingBudget(cfg_.budgetUs);
       if (ok) { d.setROISize(cfg::kTofRoiSize, cfg::kTofRoiSize); d.setROICenter(cfg::kTofRoiCenter); }  // 8x8 SPADs, about 19.5 deg
       // NOTE: setROISize() is deliberately never called -> full 16x16 SPAD array = native 27 deg FoV.
-      if (ok) d.startContinuous(cfg_.periodMs);
+      if (ok) d.startContinuous(impArg(cfg_.periodMs));
       else bus_->recover();  // a half-finished init may have left the bus in a bad state
     } else {
       st_[i].busSkips++;
@@ -114,7 +114,7 @@ bool TofArray::applyTo(int i, const TofConfig& c) {
   ok = ok && d.setMeasurementTimingBudget(c.budgetUs * 1UL);
   d.setROISize(cfg::kTofRoiSize, cfg::kTofRoiSize);
   d.setROICenter(cfg::kTofRoiCenter);
-  d.startContinuous(c.periodMs);
+  d.startContinuous(impArg(c.periodMs));
   nextPollUs_[i] = 0;
   st_[i].lastDataUs = esp_timer_get_time();  // restart the stale-data watchdog
   consecErr_[i] = 0;
@@ -126,11 +126,12 @@ bool TofArray::configure(const TofConfig& c, const char** why) {
   if (c.mode > 2) msg = "mode must be short, medium or long";
   else if (c.budgetUs < minBudgetUs(c.mode)) msg = "budget below the documented minimum (20 ms short, 33 ms medium/long)";
   else if (c.budgetUs > 500000UL) msg = "budget above 500 ms";
-  else if ((uint64_t)c.periodMs * 1000ULL < c.budgetUs) msg = "period must be >= budget";
   if (msg) {
     if (why) *why = msg;
     return false;
   }
+  TofConfig cc = c;  // a period below budget + margin would make the sensor skip every 2nd cycle: raise it (the echo shows the real value)
+  if (cc.periodMs < minPeriodMs(cc.budgetUs)) cc.periodMs = minPeriodMs(cc.budgetUs);
   if (xSemaphoreTake(devMtx_, pdMS_TO_TICKS(1000)) != pdTRUE) {
     if (why) *why = "ToF task busy (re-initialising a sensor), try again";
     return false;
@@ -138,7 +139,7 @@ bool TofArray::configure(const TofConfig& c, const char** why) {
   struct Rel { SemaphoreHandle_t m; ~Rel() { xSemaphoreGive(m); } } rel{devMtx_};
   bool ok = true;
   for (int i = 0; i < cfg::kNumSensors; ++i) {
-    if (st_[i].online) ok = applyTo(i, c) && ok;
+    if (st_[i].online) ok = applyTo(i, cc) && ok;
   }
   if (!ok) {  // restore the previous, known-good setting
     for (int i = 0; i < cfg::kNumSensors; ++i) {
@@ -147,7 +148,7 @@ bool TofArray::configure(const TofConfig& c, const char** why) {
     if (why) *why = "a sensor rejected the setting, previous one restored";
     return false;
   }
-  cfg_ = c;  // offline sensors pick it up when they are re-initialised
+  cfg_ = cc;  // offline sensors pick it up when they are re-initialised
   return true;
 }
 

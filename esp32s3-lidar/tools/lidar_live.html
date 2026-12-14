@@ -153,8 +153,8 @@
             <span class="lbl">Notes</span><textarea id="exNotes" rows="2" style="width:100%"></textarea>
           </div></details>
         <details open><summary><b>2 Dual VL53L1X raw + invalid readings</b></summary><div class="mono" id="rsTof" style="margin:6px 0;white-space:pre-wrap"></div></details>
-        <details open><summary><b>3 Rotor / motor: reed pulses and the 2-magnet phase ambiguity</b></summary><div class="mono" id="rsRotor" style="margin:6px 0;white-space:pre-wrap"></div>
-          <div class="note">Two magnets 180° apart: every pulse is a half turn, so the absolute phase is known only modulo 180°. Each pulse row stores the half-turn slot and the current heading-flip flag so the parity can be resolved offline.</div></details>
+        <details open><summary><b>3 Rotor / motor: reed pulses (one magnet, one pulse per turn)</b></summary><div class="mono" id="rsRotor" style="margin:6px 0;white-space:pre-wrap"></div>
+          <div class="note">One magnet: every accepted pulse is the same rotor angle, so the heading is unambiguous and the pulse interval is one revolution (RPM = 60 / interval). Each pulse row stores the pulse index and the heading-flip flag (no effect with one magnet).</div></details>
         <details open><summary><b>4 MPU6050 raw accel / gyro / temperature / attitude</b></summary><div class="mono" id="rsImu" style="margin:6px 0;white-space:pre-wrap"></div></details>
         <details open><summary><b>5 Fixed vehicle frame calibration (X forward, Y left, Z up)</b></summary>
           <textarea id="rsCalibTxt" rows="6" class="mono" style="width:100%" readonly placeholder="Press Read calibration (board connected or demo)."></textarea>
@@ -193,7 +193,9 @@
       </div>
       <div class="meter"><div id="dutyBar"></div></div>
       <div class="slider"><span class="lbl">Motor PWM</span><input type="range" id="rpmSlider" min="0" max="255" step="1" value="0" aria-label="motor PWM 0 to 255"><input type="number" id="pwmNum" min="0" max="255" step="1" value="0" style="width:64px" aria-label="motor PWM number"></div>
-      <div class="note" style="margin-top:2px">Open-loop PWM 0 to 255 (no speed regulation). RPM is measured from the reed switch, 2 pulses per turn.</div>
+      <div class="slider"><span class="lbl">Target RPM</span><input type="number" id="tgtRpm" min="20" max="350" step="1" value="100" style="width:72px" aria-label="target RPM"> <button class="small" id="btnHold">Hold target RPM</button></div>
+      <div class="row"><span>Target / error</span><span class="mono" id="rpmErr">--</span></div>
+      <div class="note" style="margin-top:2px">PWM 0 to 255 is open loop. Find the PWM that gives about the target RPM, then press Hold: the board keeps that PWM as feed-forward and a slow PI trims it (one speed sample per turn). After every motor start the first 3 s are SETTLE: speed not trusted, PI frozen, no cloud points. RPM comes from the reed (one magnet).</div>
       <div class="row"><span>PWM duty</span><span class="mono" id="duty">--</span></div>
       <div class="row"><span>Pulses / revolutions</span><span class="mono" id="pulses">--</span></div>
       <div class="row"><span>Reed interrupts / loop max</span><span class="mono" id="reed">--</span></div>
@@ -219,13 +221,13 @@
       <div class="grid2">
         <span class="lbl">Distance mode</span><select id="tfMode"><option value="short">Short (to ~1.3 m)</option><option value="medium" selected>Medium (to ~2.9 m)</option><option value="long">Long (to ~3.6 m)</option></select>
         <span class="lbl">Timing budget ms</span><input type="number" id="tfBudget" value="33" min="20" max="500" step="1">
-        <span class="lbl">Period ms</span><span class="lbl"><input type="number" id="tfPeriod" value="33" min="20" max="1000" step="1" style="width:80px"> <label><input type="checkbox" id="tfSame" checked> = budget</label></span>
+        <span class="lbl">Period ms</span><span class="lbl"><input type="number" id="tfPeriod" value="36" min="23" max="1000" step="1" style="width:80px"> <label><input type="checkbox" id="tfSame" checked> = budget + 3 ms</label></span>
         <span class="lbl">Min start distance cm</span><span class="lbl"><input type="number" id="flMinCm" value="4" min="0" max="399" step="0.5" style="width:70px"> <span class="mono" id="flMinMm">= 40 mm</span></span>
         <span class="lbl">Valid range mm</span><span class="lbl"><input type="number" id="flMin" value="40" min="0" max="3999" style="width:70px"> to <input type="number" id="flMax" value="3600" min="1" max="4000" style="width:70px"></span>
         <span class="lbl">Min signal Mcps</span><span class="lbl" style="display:flex;gap:6px;align-items:center"><input type="range" id="flSigS" min="0" max="20" step="0.1" value="0" style="flex:1"><input type="number" id="flSig" value="0" min="0" max="20" step="0.1" style="width:64px"></span>
       </div>
       <div class="btns"><button id="btnTof" class="primary">Apply ToF</button><button id="btnFilter">Apply range filter</button>
-        <button class="small primary" id="btnDefault" title="Long, 33/33 ms, 60-3500 mm, 1.5 Mcps, Room frame, 12 s, 4 m, height, Both">Default</button><button class="small" data-preset="short,20">Fast</button><button class="small" data-preset="medium,33">Balanced</button><button class="small" data-preset="long,50">Reach</button></div>
+        <button class="small primary" id="btnDefault" title="Long, 33/36 ms, 60-3500 mm, 1.5 Mcps, Room frame, 12 s, 4 m, height, Both">Default</button><button class="small" data-preset="short,20,1300" title="Short, 20/23 ms, max range 1300 mm: most points per second">Fast</button><button class="small" data-preset="medium,33,2900" title="Medium, 33/36 ms, max range 2900 mm">Balanced</button><button class="small" data-preset="long,50,3500" title="Long, 50/53 ms, max range 3500 mm">Reach</button></div>
       <div class="note">Rate per sensor is about 1000 / period. Minimum budget 20 ms (short) or 33 ms (medium/long); the period must be at least the budget. Min start distance and Valid range are the same filter (cm / mm) and also hide nearer points in the Live and Capture views. <span id="tfActive" class="mono"></span></div>
     </div>
     <div class="card">
@@ -280,7 +282,7 @@ const MAX_PTS = 20000, MAX_CAP = 60000;
 const S = {
   pts: [], last: [null, null], view: "top", yaw: -0.7, pitch: 0.6, zoom: 1,
   port: null, writer: null, demo: false, cap: null, rate: 0, rateN: 0, rateT: performance.now(), connected: false,
-  st: null, hist: [], rows: [], scanPts: [], scanning: false, capLast: 0, hasSc: false, firstStatus: true, mx: null, lastUserRpm: -1e9,
+  st: null, hist: [], rows: [], scanPts: [], scanning: false, capLast: 0, hasSc: false, firstStatus: true, mx: null, lastUserRpm: -1e9, lastUserTgt: -1e9, closedLoop: false, settleT0: 0,
   minStartMm: 40, nearDrop: 0, capFullWarned: false, motorOn: false, lastPwm: 120,
 };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -295,7 +297,7 @@ function log(t) {
   if (el.textContent.length > 20000) el.textContent = el.textContent.slice(-12000);
   if (atEnd) el.scrollTop = el.scrollHeight;
 }
-const CTRL = ["btnImuCal", "btnImuZero", "frameSel", "btnMotorToggle", "rpmSlider", "pwmNum", "btnFlip", "btnExport", "btnSend", "btnTof", "btnFilter", "rsStart", "rsCalib"];
+const CTRL = ["btnImuCal", "btnImuZero", "frameSel", "btnMotorToggle", "rpmSlider", "pwmNum", "tgtRpm", "btnHold", "btnFlip", "btnExport", "btnSend", "btnTof", "btnFilter", "rsStart", "rsCalib"];
 function setConn(on, text) {
   S.connected = on;
   if (!on && typeof Research !== "undefined" && Research.rec) Research.stop(true);
@@ -395,7 +397,13 @@ function handleStatus(line) {
   $("pulses").textContent = st.pulses + " / " + st.revs;
   $("reed").textContent = st.reedIsr + " / " + st.loopMax + " µs";
   badge($("lock"), st.lock ? "locked" : "no lock", st.lock ? "ok" : "warn");
-  badge($("mstate"), st.motor, st.motor === "RUN" ? "ok" : st.motor === "FAULT" ? "bad" : "warn");
+  let mtxt = st.motor;
+  if (st.motor === "SETTLE") { if (!S.settleT0) S.settleT0 = performance.now(); mtxt = "SETTLE " + Math.max(0, 3 - (performance.now() - S.settleT0) / 1000).toFixed(0) + " s"; } else S.settleT0 = 0;
+  badge($("mstate"), mtxt, st.motor === "RUN" || st.motor === "MANUAL" ? "ok" : st.motor === "FAULT" ? "bad" : "warn");
+  S.closedLoop = !st.manual && st.duty > 0.5;
+  $("btnHold").textContent = S.closedLoop ? "Release to manual PWM" : "Hold target RPM";
+  $("rpmErr").textContent = S.closedLoop && st.motor === "RUN" ? st.target.toFixed(0) + " / " + (st.rpm - st.target >= 0 ? "+" : "") + (st.rpm - st.target).toFixed(1) + " RPM (" + (100 * (st.rpm - st.target) / st.target).toFixed(1) + " %)" : S.closedLoop ? st.target.toFixed(0) + " / settling" : "manual PWM";
+  if (performance.now() - S.lastUserTgt > 2000 && document.activeElement !== $("tgtRpm")) $("tgtRpm").value = Math.round(st.target);
   $("cloud").textContent = st.cloud + " / " + st.cap + " (" + st.cloudValid + ")";
   $("flip").textContent = st.flip ? "ON" : "off";
   [["A", st.A], ["B", st.B]].forEach(([k, t]) => {
@@ -587,7 +595,7 @@ const Sim = {
     const on = v[0] === "on";
     if (c === "rpm") { this.target = Math.max(20, Math.min(350, +v[0] || 100)); this.say("target RPM = " + this.target.toFixed(1)); }
     else if (c === "pwm") {
-      if (v[0] === "auto") { this.manual = false; this.motorOn = true; this.runT = 0; this.say("duty: back to closed loop (target " + this.target.toFixed(1) + " RPM)"); }
+      if (v[0] === "auto") { this.manual = false; this.motorOn = true; if (this.rpm < 15) this.runT = 0; this.say("duty: back to closed loop (target " + this.target.toFixed(1) + " RPM)"); }
       else { const n = +v[0]; if (!(n >= 0 && n <= 255)) this.say("error: usage: pwm <0..255> | pwm auto"); else { this.manual = true; this.pwm = n; this.say("PWM: MANUAL open loop " + n.toFixed(0) + " / 255 (" + (n / 2.55).toFixed(1) + " %), RPM is measured from the reed"); } }
     }
     else if (c === "motor") { this.manual = false; this.motorOn = on; this.runT = 0; this.say("motor " + (on ? "on" : "off") + " (closed loop)"); }
@@ -627,14 +635,14 @@ const Sim = {
     }
     else if (c === "rawlog") { this.raw = on; this.say("rawlog " + (on ? "ON" : "off") + " (@T raw ToF incl. invalid, @R reed pulses, @I IMU 50 Hz)"); if (on) this.calib(); }
     else if (c === "calib") this.calib();
-    else if (c === "flip") { this.flip = !this.flip; this.say("heading flipped by 180 deg"); }
+    else if (c === "flip") { this.say("heading flip ignored: one magnet gives a unique heading"); }
     else if (c === "export") this.exportPly();
     else if (c === "help") this.say("(demo) commands: rpm, motor, scan, sweep, steps, dwell, settle, elev, filter, tofcfg, flip, export");
     else if (c === "monitor" || c === "stream" || c === "status" || c === "clear" || c === "duty" || c === "uart" || c === "i2c" || c === "tof") this.say("(demo) " + line);
     else if (c) this.say("error: unknown command, type 'help'");
   },
   calib() {
-    this.say("@C," + JSON.stringify({ frame: "X forward, Y left, Z up (vehicle)", pulses_per_rev: 2, rot_dir: 1, reed_az_deg: 0, rotor_axis_m: [0, 0, 0], fov_deg: 19.5,
+    this.say("@C," + JSON.stringify({ frame: "X forward, Y left, Z up (vehicle)", pulses_per_rev: 1, rot_dir: 1, reed_az_deg: 0, rotor_axis_m: [0, 0, 0], fov_deg: 19.5,
       tof: { mode: this.mode, budget_ms: this.budget, period_ms: this.period, i2c_hz: 400000 },
       sensors: [{ addr: 48, mount_az_deg: 0, mount_el_deg: 0, radial_m: 0, z_m: 0, range_bias_mm: 0 }, { addr: 49, mount_az_deg: 180, mount_el_deg: 0, radial_m: 0, z_m: 0, range_bias_mm: 0 }],
       imu: { enabled: 1, addr: 104, gyro_range_dps: 500, accel_range_g: 4, dlpf: 3, latency_us: 4800, mount: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], gyro_bias_dps: [0.12, -0.08, 0.05], cal_state: 2 } }));
@@ -664,7 +672,7 @@ const Sim = {
     const goal = this.manual ? plant : (this.motorOn ? this.target : 0);
     if (goal > 0) { this.runT += dt; this.rpm += (goal - this.rpm) * (1 - Math.exp(-dt / 1200)); } else { this.runT = 0; this.rpm *= Math.exp(-dt / 1500); }
     if (this.rpm < 12 && goal === 0) this.rpm = 0;
-    const lock = this.runT > 1500 && this.rpm > 15;
+    const lock = this.runT > 1500 && this.rpm > 15, settle = goal > 0 && this.runT < 3000;   // first 3 s after a start: SETTLE
     if (this.rock) {  // slow hand-like motion of the whole hub
       const ts = this.t / 1000;
       this.att.yaw = ((this.att.yaw + 22 * dt / 1000 + 180) % 360) - 180;
@@ -672,10 +680,10 @@ const Sim = {
     }
     const dAng = this.rpm * 6 * dt / 1000;
     const a0 = this.angle; this.angle += dAng;
-    const wraps = Math.floor(this.angle / 180) - Math.floor(a0 / 180);
+    const wraps = Math.floor(this.angle / 360) - Math.floor(a0 / 360);   // ONE magnet: one reed pulse per revolution
     if (wraps > 0) {
       for (let k = 0; k < wraps; k++) {
-        this.pulses++; if (this.pulses % 2 === 0) this.revs++;
+        this.pulses++; this.revs++;
         if (this.raw) handleLine(["@R", Math.round(this.t * 1000), lock ? 1 : 0, 0, this.rpm.toFixed(2), this.rpm.toFixed(2), lock ? 1 : 0, this.pulses, this.flip ? 1 : 0].join(","));
       }
     }
@@ -699,7 +707,7 @@ const Sim = {
     for (let s = 0; s < 2; s++) {
       while (this.t >= this.next[s]) {
         this.next[s] += this.period;
-        const azD = (this.angle + (s ? 180 : 0) + (this.flip ? 180 : 0)) % 360, el = this.elev(), az = azD * Math.PI / 180, elR = el * Math.PI / 180;
+        const azD = (this.angle + (s ? 180 : 0)) % 360, el = this.elev(), az = azD * Math.PI / 180, elR = el * Math.PI / 180;
         const dirV = [Math.cos(elR) * Math.cos(az), Math.cos(elR) * Math.sin(az), Math.sin(elR)];
         const qh = this.attQ(), dirW = Q.rot(qh, dirV);   // where the beam really points in the room
         const rTrue = Math.min(this.roomRange(dirW), 3.9), sigmaMm = 3.5 * Math.sqrt(33 / this.budget) * (this.mode === 2 ? 1.4 : 1);
@@ -708,7 +716,7 @@ const Sim = {
         const inMode = rMm <= maxMode && Math.random() > 0.015;
         this.cnt[s].s++;
         const attOk = !this.room || this.t >= this.calUntil;   // room frame needs a ready IMU
-        const ok = inMode && rMm >= this.minR && rMm <= this.maxR && sig >= this.minSig && lock && attOk;
+        const ok = inMode && rMm >= this.minR && rMm <= this.maxR && sig >= this.minSig && lock && attOk && !settle;
         if (this.raw) {   // raw reading incl. invalid ones, like the firmware's @T line (board clock in us)
           const tus = Math.round(this.t * 1000), stt = !inMode ? (Math.random() < 0.5 ? 7 : 4) : 0;
           handleLine(["@T", tus, tus - 18000, s, Math.round(Math.max(0, rMm)), stt, sig.toFixed(3), (0.2 + Math.random() * 0.1).toFixed(3), stt === 0 ? 1 : 0].join(","));
@@ -730,7 +738,7 @@ const Sim = {
       const lp = S.last;
       const tof = (k, p) => [1, p ? p.r : 0, 0, p ? p.sig.toFixed(2) : 0, p ? p.amb.toFixed(2) : 0, p ? p.az.toFixed(1) : "-", p ? p.el.toFixed(1) : "-", this.cnt[k].s, this.cnt[k].v];
       const fields = ["@S", (this.t / 1000).toFixed(2), this.rpm.toFixed(2), this.target.toFixed(2), (this.manual ? this.pwm / 2.55 : (this.motorOn ? this.target / 3.5 : 0)).toFixed(1),
-        this.pulses, this.revs, lock ? 1 : 0, this.manual || this.motorOn ? (lock || this.manual ? "RUN" : "SPINUP") : "OFF", this.manual ? 1 : 0, this.flip ? 1 : 0, this.scan === "scan" ? "SCANNING" : "idle",
+        this.pulses, this.revs, lock ? 1 : 0, this.manual || this.motorOn ? (settle ? "SETTLE" : this.manual ? "MANUAL" : lock ? "RUN" : "SPINUP") : "OFF", this.manual ? 1 : 0, this.flip ? 1 : 0, this.scan === "scan" ? "SCANNING" : "idle",
         this.scan === "scan" ? this.stepIdx + 1 : 0, this.steps.length, 0, 4000, 0, this.pulses, 4100, ...tof(0, lp[0]), ...tof(1, lp[1]),
         this.mode, this.budget, this.period, this.dwell, this.settle, this.minSig.toFixed(2), this.minR, this.maxR, this.loop ? 1 : 0, this.elev().toFixed(1), this.elev().toFixed(1),
         1, this.t < this.calUntil ? 1 : 2, this.room ? 1 : 0, ...this.attQ().map(v => v.toFixed(4)), this.att.roll.toFixed(1), this.att.pitch.toFixed(1), (this.att.yaw - this.yawZero).toFixed(1), 200];
@@ -1071,12 +1079,21 @@ $("rpmSlider").addEventListener("input", () => setPwm($("rpmSlider").value, fals
 $("rpmSlider").addEventListener("change", () => setPwm($("rpmSlider").value, true));
 $("pwmNum").addEventListener("input", () => setPwm($("pwmNum").value, false));
 $("pwmNum").addEventListener("change", () => setPwm($("pwmNum").value, true));
+$("tgtRpm").addEventListener("change", () => {
+  const v = Math.max(20, Math.min(350, Math.round(+$("tgtRpm").value || 100)));
+  $("tgtRpm").value = v; S.lastUserTgt = performance.now(); send("rpm " + v);
+});
+$("btnHold").addEventListener("click", () => {   // manual PWM -> closed loop (board keeps the current PWM as feed-forward) and back
+  if (S.closedLoop) { setPwm(+$("rpmSlider").value > 0 ? $("rpmSlider").value : S.lastPwm, true); return; }
+  const v = Math.max(20, Math.min(350, Math.round(+$("tgtRpm").value || 100)));
+  $("tgtRpm").value = v; S.lastUserTgt = performance.now(); send("rpm " + v); send("pwm auto");
+});
 $("btnMotorToggle").addEventListener("click", () => {   // single Motor ON / OFF: open loop at the slider value, 0 when off
   if (S.motorOn) { setPwm(0, true); return; }
   setPwm(+$("rpmSlider").value > 0 ? $("rpmSlider").value : S.lastPwm, true);
 });
 function applyDefaults(send_) {   // one-click Default: ToF + filter + viewport; also run once at page load (without sending)
-  $("tfMode").value = "long"; $("tfBudget").value = 33; $("tfPeriod").value = 33; $("tfSame").checked = true; $("tfPeriod").disabled = true;
+  $("tfMode").value = "long"; $("tfBudget").value = 33; $("tfSame").checked = true; syncPeriod();
   $("flMin").value = 60; $("flMax").value = 3500; $("flSig").value = 1.5; $("flSigS").value = 1.5; syncMinStart("mm");
   const setv = (id, v, ev) => { $(id).value = v; $(id).dispatchEvent(new Event(ev || "input")); };
   $("frameSel").value = "room";
@@ -1089,11 +1106,21 @@ function applyDefaults(send_) {   // one-click Default: ToF + filter + viewport;
 }
 $("btnDefault").addEventListener("click", () => applyDefaults(true));
 $("btnTof").addEventListener("click", () => {
-  const m = $("tfMode").value, b = +$("tfBudget").value, p = $("tfSame").checked ? b : +$("tfPeriod").value;
+  const m = $("tfMode").value, b = +$("tfBudget").value, p = $("tfSame").checked ? b + 3 : +$("tfPeriod").value;
   if (!(b >= MIN_BUDGET[m])) return flash("budget must be at least " + MIN_BUDGET[m] + " ms in " + m + " mode");
-  if (!(p >= b)) return flash("period must be at least the budget");
+  if (!(p >= b + 3)) return flash("period must be at least budget + 3 ms (a shorter period makes the sensor skip every second reading)");
   send("tofcfg " + m + " " + b + " " + p);
 });
+function syncPeriod() {   // "= budget + 3 ms": the sensor needs a little more than its budget per cycle, otherwise every 2nd reading is lost
+  if ($("tfSame").checked) { $("tfPeriod").value = (+$("tfBudget").value || 0) + 3; $("tfPeriod").disabled = true; } else $("tfPeriod").disabled = false;
+}
+$("tfSame").addEventListener("change", syncPeriod);
+$("tfBudget").addEventListener("input", syncPeriod);
+document.querySelectorAll("[data-preset]").forEach(b => b.addEventListener("click", () => {   // Fast / Balanced / Reach: ToF mode + budget + max range
+  const [m, bud, mx] = b.dataset.preset.split(",");
+  $("tfMode").value = m; $("tfBudget").value = bud; $("tfSame").checked = true; syncPeriod(); $("flMax").value = mx;
+  $("btnTof").click(); $("btnFilter").click();
+}));
 function syncMinStart(from) {   // cm box and mm box are the same value
   if (from === "cm") $("flMin").value = Math.round(+$("flMinCm").value * 10);
   $("flMinCm").value = (+$("flMin").value / 10).toFixed(1).replace(/\.0$/, "");
@@ -1233,8 +1260,8 @@ const Research = {
     }
     const r = a.rot, y = a.imu;
     m.rotor = { pulses: r.n, accepted_pct: r.n ? 100 * r.acc / r.n : NaN, rejected_pct: r.n ? 100 * r.rej / r.n : NaN, locked_pct: r.n ? 100 * r.lock / r.n : NaN,
-      rpm_mean: this.mean(r.rpm), rpm_sd: this.sd(r.rpm), half_turn_interval_mean_ms: this.mean(r.dt), half_turn_interval_sd_ms: this.sd(r.dt), heading_flip_changes: r.flips,
-      phase_note: "2 magnets 180 deg apart: phase known modulo 180 deg" };
+      rpm_mean: this.mean(r.rpm), rpm_sd: this.sd(r.rpm), pulse_interval_mean_ms: this.mean(r.dt), pulse_interval_sd_ms: this.sd(r.dt), heading_flip_changes: r.flips,
+      phase_note: "1 magnet: one reed pulse per revolution, heading unique" };
     const sp = (y.last - y.first) / 1e6;
     m.imu = { samples: y.n, rate_hz: sp > 0 ? (y.n - 1) / sp : NaN, accel_norm_mean_g: this.mean(y.an), accel_norm_sd_g: this.sd(y.an),
       gyro_mean_dps: y.g.map(w => this.mean(w)), gyro_sd_dps: y.g.map(w => this.sd(w)), temp_mean_c: this.mean(y.temp),
@@ -1250,7 +1277,7 @@ const Research = {
     $("rsInfo").textContent = (this.rec ? "RECORDING " : "stopped ") + "| tof " + this.tof.length + " imu " + this.imu.length + " rotor " + this.rot.length + " gt " + this.gt.length;
     $("rsTof").textContent = m.tof.map(t => "ToF " + t.sensor + ": " + t.samples + " readings, valid " + f(t.valid_pct) + " %, WRAP " + f(t.wrap_pct) + " %, rate " + f(t.rate_hz) + " Hz (period " + f(t.period_mean_ms) + " ± " + f(t.period_jitter_sd_ms, 2) + " ms), range " + f(t.range_mean_mm) + " ± " + f(t.range_sd_mm) + " mm, signal " + f(t.signal_mean_mcps, 2) + ", ambient " + f(t.ambient_mean_mcps, 2) + "\n    statuses " + JSON.stringify(t.status_counts)).join("\n") || "no data";
     const r = m.rotor;
-    $("rsRotor").textContent = "pulses " + r.pulses + " (accepted " + f(r.accepted_pct) + " %, rejected " + f(r.rejected_pct) + " %, locked " + f(r.locked_pct) + " %)\nRPM " + f(r.rpm_mean) + " ± " + f(r.rpm_sd, 2) + ", half-turn interval " + f(r.half_turn_interval_mean_ms) + " ± " + f(r.half_turn_interval_sd_ms, 2) + " ms, heading-flip changes " + r.heading_flip_changes;
+    $("rsRotor").textContent = "pulses " + r.pulses + " (accepted " + f(r.accepted_pct) + " %, rejected " + f(r.rejected_pct) + " %, locked " + f(r.locked_pct) + " %)\nRPM " + f(r.rpm_mean) + " ± " + f(r.rpm_sd, 2) + ", pulse interval (1 rev) " + f(r.pulse_interval_mean_ms) + " ± " + f(r.pulse_interval_sd_ms, 2) + " ms, heading-flip changes " + r.heading_flip_changes;
     const y = m.imu, last = this.imu[this.imu.length - 1];
     $("rsImu").textContent = "samples " + y.samples + ", rate " + f(y.rate_hz) + " Hz, |a| " + f(y.accel_norm_mean_g, 3) + " ± " + f(y.accel_norm_sd_g, 4) + " g, gyro mean " + y.gyro_mean_dps.map(v => f(v, 2)).join(" / ") + " dps, temp " + f(y.temp_mean_c) + " °C" +
       (last ? "\nlast: a " + [1, 2, 3].map(i => last[i].toFixed(3)).join(" ") + " g, g " + [4, 5, 6].map(i => last[i].toFixed(2)).join(" ") + " dps, roll/pitch/yaw " + [13, 14, 15].map(i => last[i].toFixed(1)).join(" / ") + " °" : "");
@@ -1276,7 +1303,7 @@ const Research = {
       this.tof.map(r => [r[0].toFixed(1), r[1], r[2], "AB"[r[3]], r[4], r[5], RS[r[5]] || r[5], r[6], r[7], r[8]]));
     const imu = this.csv(["t_host_ms", "t_us", "ax_g", "ay_g", "az_g", "gx_dps", "gy_dps", "gz_dps", "temp_c", "qw", "qx", "qy", "qz", "roll_deg", "pitch_deg", "yaw_deg"],
       this.imu.map(r => [r[0].toFixed(1), r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], r[12], r[13].toFixed(2), r[14].toFixed(2), r[15].toFixed(2)]));
-    const rot = this.csv(["kind", "t_host_ms", "t_us", "accepted", "rejected", "rpm_inst", "rpm_filt", "locked", "half_turn_slot", "heading_flip", "duty_pct", "pulses_total", "revs_total", "motor_state"],
+    const rot = this.csv(["kind", "t_host_ms", "t_us", "accepted", "rejected", "rpm_inst", "rpm_filt", "locked", "pulse_slot", "heading_flip", "duty_pct", "pulses_total", "revs_total", "motor_state"],
       this.rot.map(r => [r[0] ? "status" : "pulse", r[1].toFixed(1), ...r.slice(2)]));
     const gt = this.csv(["t_host_ms", "t_device_us_est", "x_m", "y_m", "z_m", "yaw_deg", "speed_mps", "note"], this.gt.map(r => [r.h.toFixed(1), this.devEst(r.h), r.x, r.y, r.z, r.yaw, r.spd, r.note]));
     const meta = { schema: "lidar-research/1", generated_utc: new Date(now).toISOString(), experiment: ex,

@@ -35,7 +35,9 @@ constexpr bool     kXshutReleaseHighZ = true;   // [ASSUMED] release XSHUT as IN
 constexpr uint32_t kI2cClockHz = 400000;        // [ASSUMED] 400 kHz; VL53L1X supports up to 1 MHz
 constexpr int      kTofDistanceMode = 2;        // 0=Short(~1.3m) 1=Medium(~2.9m) 2=Long(~3.6m) (dark, datasheet typ.); Long = boot default
 constexpr uint32_t kTofTimingBudgetUs = 33000;  // [ASSUMED] 33 ms = minimum for Medium/Long in the Pololu driver
-constexpr uint32_t kTofPeriodMs = 33;           //           inter-measurement period, must be >= budget
+constexpr uint32_t kTofPeriodMs = 36;           //           REAL inter-measurement period (ms). Firmware raises it to budget + kTofPeriodMarginMs if lower
+constexpr uint32_t kTofPeriodMarginMs = 3;      // [ASSUMED] the sensor needs about this much more than the budget per cycle (VHV / readout); with less, every 2nd cycle is skipped (the 33/62 ms pattern)
+constexpr float    kTofImpScale = 1.075f;       // ST ULD writes IMP = ms * 1.075 * osc_calibrate_val; the Pololu driver omits the 1.075, so the sensor ran 7.5 % too fast (33 ms -> 30.7 ms, shorter than the budget)
 constexpr float    kTofFovDeg = 19.5f;          // [ASSUMED] FoV of the 8x8 ROI below (ST: 16x16 = 27 deg, about 1 deg per SPAD row down to 4x4 = 15 deg)
 constexpr uint8_t  kTofRoiSize = 8;             // SPAD ROI width = height (16 = full 27 deg, min 4)
 constexpr uint8_t  kTofRoiCenter = 199;         // optical centre SPAD of the array
@@ -54,29 +56,33 @@ constexpr bool     kStoreInvalidPoints = false; // true: keep invalid readings i
 // ---- Reed switch / rotor timing ---------------------------------------------------
 constexpr bool     kReedFallingEdge = true;     // INPUT_PULLUP, switch closes to GND -> FALLING edge
 constexpr uint32_t kReedBlankUs = 1500;         // after EVERY edge the GPIO interrupt is masked for this long (re-enabled by the IO task, <= 1 ms later): bounce bursts no longer fire ISRs at all
-constexpr uint32_t kReedDebounceUs = 30000;     // hard ISR debounce. 350 RPM = 85 ms between pulses, so up to ~40 ms is safe; 20 ms swallows reed chatter / motor EMI bursts (was 3 ms: 14000 edges for 630 pulses)
+constexpr uint32_t kReedDebounceUs = 50000;     // hard ISR debounce. ONE magnet: 350 RPM = 171 ms between pulses, so up to ~80 ms is safe; 50 ms swallows reed chatter / motor EMI bursts (was 3 ms: 14000 edges for 630 pulses)
+constexpr int      kPulsesPerRev = 1;           // [CONFIRMED by owner] ONE magnet -> one reed pulse per revolution: the heading is now unambiguous (2 = old two-magnet setup, phase only modulo 180 deg)
 constexpr float    kReedMinIntervalFrac = 0.5f; // after lock: reject pulses closer than 50 % of expected interval
 constexpr float    kReedMissedTolerance = 0.3f; // gap ~ integer multiple (+-0.3) of expected -> missed pulse(s) re-inserted
-constexpr int      kLockIntervals = 3;          // consecutive consistent intervals needed for lock (<=3)
+constexpr int      kLockIntervals = 2;          // consecutive consistent intervals needed for lock (<=3); 2 = lock after 3 pulses (1.8 s at 100 RPM)
 constexpr float    kLockTolerance = 0.30f;      // +-30 % around the mean
 constexpr float    kLostFactor = 3.0f;          // no pulse for 3 expected intervals -> lock lost
-constexpr uint32_t kMinPlausibleHalfUs = 50000; // 600 RPM; shorter intervals are noise
-constexpr uint32_t kMaxPlausibleHalfUs = 6000000;
-constexpr float    kRpmFilterAlpha = 0.5f;      // EMA for the filtered RPM used by the controller
+constexpr uint32_t kMinPlausibleIntervalUs = 100000; // one magnet: 600 RPM; shorter intervals between pulses are noise
+constexpr uint32_t kMaxPlausibleIntervalUs = 6000000; // 10 RPM
+constexpr float    kRpmFilterAlpha = 0.5f;      // EMA for the filtered RPM used by the controller (one new value per revolution)
 
 // ---- Motor / speed control -----------------------------------------------------------
 constexpr uint32_t kMotorPwmHz = 20000;         // [ASSUMED]
 constexpr uint8_t  kMotorPwmBits = 10;
-constexpr float    kMotorMaxRiseDutyPerS = 1.0f; // [ASSUMED] duty may RISE by at most 100 %/s (0 -> full in 1 s): limits the start-up current spike that can brown out the 3V3 rail; falling is immediate
+constexpr float    kMotorMaxRiseDutyPerS = 0.5f; // [ASSUMED] duty may RISE by at most 50 %/s (soft-start ramp, also limits the start-up current spike on the 3V3 rail); falling is immediate
 constexpr int      kMotorLedcChannel = 0;
 constexpr float    kTargetRpm = 100.0f;         // default target (runtime: "rpm <value>")
 constexpr float    kMinTargetRpm = 20.0f;
 constexpr float    kMaxTargetRpm = 350.0f;      // [CONFIRMED by owner] rotor reaches up to 350 RPM
 constexpr bool     kMotorAutostart = true;
 constexpr float    kFfDutyPerRpm = 1.0f / 350.0f; // [ASSUMED] 350 RPM <-> 100 % duty; open-loop start guess only, the PI loop corrects it
-constexpr float    kKp = 0.0020f;               // [ASSUMED] duty per RPM error - TUNE on the real motor
-constexpr float    kKi = 0.0030f;               // duty per (RPM*s)
-constexpr float    kIntegralLimit = 0.40f;      // +-duty
+constexpr float    kKp = 0.0008f;               // [ASSUMED] duty per RPM error. One speed sample per revolution (0.6 s at 100 RPM) is slow feedback, so the gains are low: loop gain (kp+ki*dt)*K stays < 1 for K ~ 350 RPM/duty. TUNE on the real motor
+constexpr float    kKi = 0.0010f;               // duty per (RPM*s)
+constexpr uint32_t kStartupSettleMs = 3000;     // [owner request] after the motor starts, the speed is not trusted for 3 s: PWM held open loop, no PI, no cloud points, state SETTLE
+constexpr float    kFfLearnGain = 0.15f;        // while within kFfLearnBand of the target, the feed-forward (duty per RPM) follows the measured duty / RPM
+constexpr float    kFfLearnBand = 0.08f;        // +-8 % of the target
+constexpr float    kIntegralLimit = 0.25f;      // +-duty
 constexpr float    kMinRunDuty = 0.15f;         // [ASSUMED] stiction floor while running
 constexpr float    kMaxDuty = 1.0f;
 constexpr float    kKickDuty = 0.90f;           // start kick
@@ -87,12 +93,12 @@ constexpr float    kSearchStep = 0.05f;
 constexpr uint32_t kStallMs = 3000;             // at max duty and still no pulses -> FAULT, motor off
 
 // ---- Rotor / sensor geometry (vehicle frame: X forward, Y left, Z up) -----------------
-// Two identical magnets 180 deg apart: the reed gives a phase only modulo 180 deg.
-// Azimuth of the "mount 0" sensor when a magnet is at the reed (parity 0):
+// ONE magnet (kPulsesPerRev = 1): the reed marks one fixed rotor angle per turn, so the azimuth is unique.
+// Azimuth of the "mount 0" sensor when the magnet is at the reed:
 constexpr float kReedAzimuthDeg = 0.0f;         // [ASSUMED] measure / calibrate with a flat wall in front
 constexpr int   kRotationDir = +1;              // [ASSUMED] +1 = azimuth increases (CCW seen from above), -1 = CW
 constexpr float kSensorMountAzDeg[kNumSensors] = {0.0f, 180.0f};   // [CONFIRMED] mounted 180 deg apart
-constexpr bool  kHeadingFlipDefault = false;    // runtime command "flip" toggles the unresolved 180 deg index
+constexpr bool  kHeadingFlipDefault = false;    // runtime command "flip": only has an effect with kPulsesPerRev = 2
 constexpr float kRotorAxisXM = 0.0f;            // [ASSUMED] rotor axis position in vehicle frame (m) - MEASURE
 constexpr float kRotorAxisYM = 0.0f;
 constexpr float kRotorAxisZM = 0.0f;

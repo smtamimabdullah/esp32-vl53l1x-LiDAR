@@ -53,6 +53,11 @@ class TofArray {
   bool configure(const TofConfig& c, const char** why);
   const TofConfig& config() const { return cfg_; }
   static uint32_t minBudgetUs(uint8_t mode) { return mode == 0 ? 20000UL : 33000UL; }
+  // Shortest REAL inter-measurement period that does not make the sensor skip cycles: budget + margin.
+  static uint32_t minPeriodMs(uint32_t budgetUs) { return (budgetUs + 999UL) / 1000UL + cfg::kTofPeriodMarginMs; }
+  // Value for VL53L1X::startContinuous(): the Pololu driver writes ms * osc_calibrate_val, ST's reference writes
+  // ms * 1.075 * osc_calibrate_val, so the sensor ran 7.5 % faster than asked (33 ms -> 30.7 ms < budget -> every 2nd cycle lost).
+  static uint32_t impArg(uint32_t periodMs) { return (uint32_t)((float)periodMs * cfg::kTofImpScale + 0.5f); }
 
   bool online(int i) const { return st_[i].online; }
   bool allOnline() const { return st_[0].online && st_[1].online; }

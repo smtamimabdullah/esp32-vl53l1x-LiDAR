@@ -44,10 +44,10 @@ void RotorTracker::recordHalf(float halfUs, PulseResult& r) {
   hIdx_++;
   if (nHalves_ < 3) nHalves_++;
 
-  instRpm_ = 30.0e6f / halfUs;  // RPM = 30 / pulse_interval_seconds (two pulses per revolution)
+  instRpm_ = 60.0e6f / ((float)pulsesPerRev() * halfUs);  // RPM = 60 / (N * pulse_interval_seconds)
   filtRpm_ = (nHalves_ == 1) ? instRpm_ : filtRpm_ + p_.rpmAlpha * (instRpm_ - filtRpm_);
 
-  // Expected half period = half of the last full revolution (robust against magnet spacing error).
+  // Expected interval = mean of the last two (robust against magnet spacing error).
   predHalfUs_ = (nHalves_ >= 2) ? 0.5f * (halves_[(hIdx_ - 1) % 3] + halves_[(hIdx_ - 2) % 3]) : halfUs;
 
   if (!locked_ && nHalves_ >= p_.lockIntervals) {
@@ -151,13 +151,13 @@ RotorAngle RotorTracker::angleAt(int64_t t) const {
     if (half <= 0.f) return a;
     const float dtp = (float)(t - e.t);
     if (k == 0 && dtp > p_.lostFactor * half) return a;
-    float phase = 180.f * dtp / half;
-    if (phase > 180.f) phase = 180.f;
+    float phase = slotDeg() * dtp / half;
+    if (phase > slotDeg()) phase = slotDeg();
     a.valid = true;
     a.phaseDeg = phase;
     a.slot = e.slot;
     a.halfPeriodUs = half;
-    a.omegaDps = 180.0e6f / half;
+    a.omegaDps = slotDeg() * 1.0e6f / half;
     return a;
   }
   return a;

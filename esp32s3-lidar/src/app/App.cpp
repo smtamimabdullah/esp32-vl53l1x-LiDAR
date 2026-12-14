@@ -154,7 +154,6 @@ void App::pumpReed(int64_t now) {
 }
 
 void App::pumpTof(int64_t now) {
-  (void)now;
   lidar::TofSample s;
   int guard = 16;  // bounded work per loop iteration; the ToF task fills the ring independently
   while (guard-- > 0 && rt::tofRing().pop(s)) {
@@ -165,8 +164,15 @@ void App::pumpTof(int64_t now) {
                              (double)s.ambientMcps, s.valid ? 1 : 0);
       if (n > 0 && canPrint((size_t)n)) io::tx::write((const uint8_t*)b, (size_t)n);
     }
-    engine_.onSample(s);
+    if (!settling(now)) engine_.onSample(s);  // the first seconds after the motor starts are not used for the cloud (rotor still accelerating)
   }
+}
+
+bool App::settling(int64_t now) const { return manualDuty_ ? now < manualSettleUntilUs_ : motor_.settling(); }
+
+const char* App::motorStateName(int64_t now) const {
+  if (manualDuty_) return now < manualSettleUntilUs_ ? "SETTLE" : "MANUAL";
+  return MotorControl::stateName(motor_.state());
 }
 
 void App::runMotor(int64_t now) {
@@ -175,6 +181,9 @@ void App::runMotor(int64_t now) {
   newRpmSample_ = false;
   {  // limit how fast the duty may RISE: a hard 0 -> 100 % step is an inrush current spike on the shared 3V3 rail
     const float want = manualDuty_ ? manualDutyValue_ : motor_.duty();
+    const bool running = want > 0.02f;
+    if (running && !motorWasRunning_ && manualDuty_) manualSettleUntilUs_ = now + (int64_t)cfg::kStartupSettleMs * 1000;  // motor starts under manual PWM: same 3 s settle as in closed loop
+    motorWasRunning_ = running;
     const float dt = lastRampUs_ ? (float)(now - lastRampUs_) * 1e-6f : 0.f;
     lastRampUs_ = now;
     const float maxUp = cfg::kMotorMaxRiseDutyPerS * (dt > 0.1f ? 0.1f : dt);
@@ -199,7 +208,7 @@ void App::handleScanEvents(int64_t now) {
           engine_.roomFrame() ? "room" : "vehicle");
     else if (!sweepLoop_)
       say("SCAN #%u started: %u steps x %u rev, %.1f RPM", (unsigned)engine_.scanId(), (unsigned)engine_.stepCount(),
-          (unsigned)(engine_.dwellPulses() / 2), (double)tracker_.rpmFiltered());
+          (unsigned)(engine_.dwellPulses() / (uint32_t)cfg::kPulsesPerRev), (double)tracker_.rpmFiltered());
   } else if (ev == ScanEngine::Event::Complete) {
     if (!sweepLoop_) {  // in continuous mode every sweep restarts at once, no per-sweep message or export
       say("SCAN #%u complete in %.1f s: %u points (%u valid)%s", (unsigned)engine_.scanId(),
@@ -324,13 +333,21 @@ void App::execute(const Command& c, int64_t now) {
     case T::Motor:
       manualDuty_ = false;
       motor_.enable(c.flag, now);
-      say("motor %s (closed loop)", c.flag ? "on" : "off");
+      say("motor %s (closed loop, %.1f RPM after a %.0f s settle)", c.flag ? "on" : "off", (double)motor_.target(),
+          (double)cfg::kStartupSettleMs * 1e-3);
       break;
     case T::Duty:
       if (c.flag) {
+        const bool wasManual = manualDuty_;
         manualDuty_ = false;
-        motor_.enable(true, now);  // restart the supervisor from a known state
-        say("duty: back to closed loop (target %.1f RPM)", (double)motor_.target());
+        if (wasManual && rampedDuty_ > 0.02f) {  // hold the speed the manual PWM gave: it becomes the feed-forward, no kick, no new settle
+          motor_.resume(rampedDuty_, tracker_.rpmValid(now) && !settling(now), tracker_.rpmFiltered(), now);
+          say("closed loop: holding %.1f RPM, feed-forward = %.1f %% PWM at %.1f RPM", (double)motor_.target(), (double)(rampedDuty_ * 100.f),
+              (double)(motor_.dutyPerRpm() > 0.f ? rampedDuty_ / motor_.dutyPerRpm() : 0.f));
+        } else {
+          motor_.enable(true, now);  // restart the supervisor from a known state
+          say("duty: back to closed loop (target %.1f RPM, %.0f s settle)", (double)motor_.target(), (double)cfg::kStartupSettleMs * 1e-3);
+        }
       } else {
         manualDuty_ = true;
         manualDutyValue_ = c.values[0] / 100.f;
@@ -379,8 +396,8 @@ void App::execute(const Command& c, int64_t now) {
       break;
     }
     case T::Dwell:
-      engine_.setDwellPulses((uint32_t)(c.values[0] * 2.f + 0.5f));
-      say("dwell = %u revolution(s) per elevation step", (unsigned)(engine_.dwellPulses() / 2));
+      engine_.setDwellPulses((uint32_t)(c.values[0] * (float)cfg::kPulsesPerRev + 0.5f));
+      say("dwell = %u revolution(s) per elevation step", (unsigned)(engine_.dwellPulses() / (uint32_t)cfg::kPulsesPerRev));
       break;
     case T::Elev:
       sweepLoop_ = false;
@@ -399,7 +416,8 @@ void App::execute(const Command& c, int64_t now) {
       break;
     case T::Flip:
       engine_.flipHeading();
-      say("heading flipped by 180 deg (now %s)", engine_.headingFlipped() ? "ON" : "off");
+      if (cfg::kPulsesPerRev == 1) say("flip: no effect with one magnet (the heading is unique)");
+      else say("heading flipped by 180 deg (now %s)", engine_.headingFlipped() ? "ON" : "off");
       break;
     case T::Stream: stream_.setEnabled(c.flag); say("live stream %s", c.flag ? "on" : "off"); break;
     case T::TofCfg: {
@@ -411,8 +429,9 @@ void App::execute(const Command& c, int64_t now) {
       const char* why = nullptr;
       if (tof_.configure(tc, &why)) {
         engine_.setBudgetUs((float)tc.budgetUs);
-        say("tofcfg ok: mode=%s budget=%lu ms period=%lu ms", tc.mode == 0 ? "short" : tc.mode == 1 ? "medium" : "long",
-            (unsigned long)(tc.budgetUs / 1000), (unsigned long)tc.periodMs);
+        const uint32_t realPeriod = tof_.config().periodMs;  // may be higher than asked: budget + kTofPeriodMarginMs
+        say("tofcfg ok: mode=%s budget=%lu ms period=%lu ms%s", tc.mode == 0 ? "short" : tc.mode == 1 ? "medium" : "long",
+            (unsigned long)(tc.budgetUs / 1000), (unsigned long)realPeriod, realPeriod != tc.periodMs ? " (raised: period must exceed the budget by 3 ms)" : "");
       } else {
         say("tofcfg refused: %s", why ? why : "?");
       }
@@ -454,7 +473,7 @@ void App::printStatus(int64_t now) {
   };
 
   add("[%7.1fs] MOTOR %-6s%s rpm %6.1f (inst %6.1f) target %5.1f duty %5.1f%% | pulses %lu revs %lu rej %lu miss %lu | lock %s\n",
-      (double)now * 1e-6, MotorControl::stateName(motor_.state()), manualDuty_ ? "[MAN]" : "     ",
+      (double)now * 1e-6, motorStateName(now), manualDuty_ ? "[MAN]" : "     ",
       (double)tracker_.rpmFiltered(), (double)tracker_.rpmInstant(), (double)motor_.target(),
       (double)(motorDrv_.duty() * 100.f), (unsigned long)tracker_.pulseCount(), (unsigned long)tracker_.revolutions(),
       (unsigned long)tracker_.rejectedCount(), (unsigned long)tracker_.missedCount(), tracker_.locked() ? "YES" : "no");
@@ -510,7 +529,7 @@ void App::emitStatusLine(int64_t now) {
   s.locked = tracker_.locked();
   s.manual = manualDuty_;
   s.flip = engine_.headingFlipped();
-  s.motorState = MotorControl::stateName(motor_.state());
+  s.motorState = motorStateName(now);
   s.scanState = engine_.state() == ScanEngine::State::Scanning   ? "SCANNING"
                 : engine_.state() == ScanEngine::State::Complete ? "COMPLETE"
                 : engine_.state() == ScanEngine::State::Aborted  ? "ABORTED"
@@ -543,7 +562,7 @@ void App::emitStatusLine(int64_t now) {
   s.tofMode = tc.mode;
   s.budgetMs = tc.budgetUs / 1000;
   s.periodMs = tc.periodMs;
-  s.dwellRevs = engine_.dwellPulses() / 2;
+  s.dwellRevs = engine_.dwellPulses() / (uint32_t)cfg::kPulsesPerRev;
   s.settleMs = elev_.settleUs() / 1000;
   s.minSignalMcps = engine_.params().minSignalMcps;
   s.minRangeMm = engine_.params().minRangeMm;
@@ -582,10 +601,10 @@ void App::emitCalibLine() {
   const float* gb = imu_.biasDps();
   const drivers::TofConfig& tc = tof_.config();
   int n = snprintf(b, sizeof(b),
-                   "@C,{\"frame\":\"X forward, Y left, Z up (vehicle)\",\"pulses_per_rev\":2,\"rot_dir\":%d,\"reed_az_deg\":%.2f,"
+                   "@C,{\"frame\":\"X forward, Y left, Z up (vehicle)\",\"pulses_per_rev\":%d,\"rot_dir\":%d,\"reed_az_deg\":%.2f,"
                    "\"rotor_axis_m\":[%.4f,%.4f,%.4f],\"fov_deg\":%.1f,\"tof\":{\"mode\":%u,\"budget_ms\":%lu,\"period_ms\":%lu,\"i2c_hz\":%lu},"
                    "\"sensors\":[",
-                   cfg::kRotationDir, (double)cfg::kReedAzimuthDeg, (double)cfg::kRotorAxisXM, (double)cfg::kRotorAxisYM,
+                   cfg::kPulsesPerRev, cfg::kRotationDir, (double)cfg::kReedAzimuthDeg, (double)cfg::kRotorAxisXM, (double)cfg::kRotorAxisYM,
                    (double)cfg::kRotorAxisZM, (double)cfg::kTofFovDeg, (unsigned)tc.mode, (unsigned long)(tc.budgetUs / 1000),
                    (unsigned long)tc.periodMs, (unsigned long)cfg::kI2cClockHz);
   for (int i = 0; i < cfg::kNumSensors && n > 0 && (size_t)n < sizeof(b); ++i)

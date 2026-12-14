@@ -36,6 +36,8 @@ class App {
   void pumpReed(int64_t now);
   void pumpTof(int64_t now);
   void runMotor(int64_t now);
+  bool settling(int64_t now) const;                 // first kStartupSettleMs after the motor starts (manual or closed loop)
+  const char* motorStateName(int64_t now) const;
   void handleScanEvents(int64_t now);
   void pumpSerialInput(int64_t now);
   void pumpExport();
@@ -80,6 +82,8 @@ class App {
   int64_t lastSweepTryUs_ = 0;
   bool manualDuty_ = false;
   float manualDutyValue_ = 0.f;
+  int64_t manualSettleUntilUs_ = 0;  // manual PWM: speed not trusted / no cloud points until then
+  bool motorWasRunning_ = false;
   bool monitor_ = true;
   bool newRpmSample_ = false;
   bool lastLocked_ = false;

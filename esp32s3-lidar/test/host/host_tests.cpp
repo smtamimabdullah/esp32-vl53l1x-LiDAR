@@ -55,9 +55,42 @@ struct SimActuator : IElevationActuator {
 };
 
 // ---- test 1: rotor tracker -----------------------------------------------------------------
+static void testRotor1() {
+  printf("[rotor tracker, ONE magnet]\n");
+  RotorParams rp;
+  rp.pulsesPerRev = 1;
+  rp.lockIntervals = 2;
+  RotorTracker t(rp);
+  const int64_t rev = 600000;  // 100 RPM: one pulse per revolution
+  int64_t tp = 1000000;
+  int gainedAt = -1;
+  for (int i = 0; i < 8; ++i, tp += rev) {
+    PulseResult r = t.onRawPulse(tp);
+    if (r.lockGained && gainedAt < 0) gainedAt = i;
+  }
+  CHECK(gainedAt == 2, "lock after 3 pulses (got index %d)", gainedAt);
+  CHECK(fabsf(t.rpmInstant() - 100.f) < 0.01f, "rpm %f", t.rpmInstant());
+  CHECK(t.revolutions() == 8, "revs %u", t.revolutions());
+  RotorAngle a = t.angleAt(tp - rev + rev / 4);
+  CHECK(a.valid && fabsf(a.phaseDeg - 90.f) < 1.0f, "quarter turn = 90 deg, got %f", a.phaseDeg);
+  a = t.angleAt(tp - rev + rev * 3 / 4);
+  CHECK(a.valid && fabsf(a.phaseDeg - 270.f) < 1.0f, "three quarter turn = 270 deg, got %f", a.phaseDeg);
+  CHECK(fabsf(a.omegaDps - 600.f) < 1.0f, "omega %f", a.omegaDps);
+  // bounce 40 ms after a pulse is rejected, a missed pulse is re-inserted
+  PulseResult rb = t.onRawPulse(tp - rev + 40000);
+  CHECK(rb.rejected, "bounce rejected");
+  const uint32_t before = t.slotCount();
+  PulseResult rm = t.onRawPulse(tp + rev);  // the pulse at tp never came
+  CHECK(rm.accepted && rm.nEvents == 2 && rm.events[0].synthetic, "missed pulse re-inserted n=%d", rm.nEvents);
+  CHECK(t.slotCount() == before + 2, "slot continuity");
+  CHECK(fabsf(t.rpmInstant() - 100.f) < 0.5f, "rpm after miss %f", t.rpmInstant());
+}
+
 static void testRotor() {
-  printf("[rotor tracker]\n");
-  RotorTracker t;
+  printf("[rotor tracker, two magnets]\n");
+  RotorParams rp2;
+  rp2.pulsesPerRev = 2;
+  RotorTracker t(rp2);
   const int64_t half = 300000;  // 100 RPM
   int64_t tp = 1000000;
   bool gained = false;
@@ -112,41 +145,100 @@ static void testGeometry() {
   CHECK(fabsf(makeRay(g, 0, 90.f, rr).elDeg - 10.f) < 1e-3f, "roll left");
 }
 
-// ---- test 3: motor controller against a first-order plant --------------------------------------
-static void testMotor() {
-  printf("[motor control]\n");
+// ---- test 3: motor controller against a first-order plant (ONE magnet: one pulse per revolution) -------
+static MotorParams testMotorParams() {
   MotorParams mp;
   mp.kp = cfg::kKp; mp.ki = cfg::kKi; mp.ffDutyPerRpm = cfg::kFfDutyPerRpm;
-  RotorTracker trk;
+  mp.integralLimit = cfg::kIntegralLimit; mp.minRunDuty = cfg::kMinRunDuty;
+  mp.settleMs = cfg::kStartupSettleMs; mp.ffLearnGain = cfg::kFfLearnGain; mp.ffLearnBand = cfg::kFfLearnBand;
+  return mp;
+}
+
+struct Plant {  // 160 RPM at 100 % duty (differs from the FF model), stalls below 20 %, tau 0.6 s
+  float rpm = 0.f, rev = 0.f, tau = 0.6f, gain = 160.f;
+  bool step(float duty) {  // 1 ms; true when the magnet passes the reed
+    const float target = (duty < 0.2f) ? 0.f : gain * duty;
+    rpm += (target - rpm) * (1e-3f / tau);
+    rev += rpm / 60.f * 1e-3f;
+    if (rev >= 1.f) { rev -= 1.f; return true; }
+    return false;
+  }
+};
+
+static void testMotor() {
+  printf("[motor control, one magnet]\n");
+  MotorParams mp = testMotorParams();
+  RotorParams rp;
+  rp.pulsesPerRev = 1;
+  rp.lockIntervals = 2;
+  RotorTracker trk(rp);
   MotorControl mc(mp, 120.f);
-  const float tau = 0.6f, gain = 160.f;  // plant: 160 RPM at 100 % duty (differs from the FF model)
-  float rpm = 0.f, phase = 0.f;
+  Plant pl;
   int64_t now = 0;
   mc.enable(true, now);
   bool newSample = false;
-  for (; now < 40000000; now += 1000) {
-    float duty = mc.duty();
-    const float target = (duty < 0.2f) ? 0.f : gain * duty;  // dead-band: stalls below 20 %
-    rpm += (target - rpm) * (1e-3f / tau);
-    phase += rpm / 60.f * 1e-3f;  // revolutions
-    if (phase >= 0.5f) {
-      phase -= 0.5f;
+  float dutyAt1s = -1.f, dutyAt28 = -1.f, maxAfter = 0.f, settleEndDuty = -1.f;
+  bool settleOk = true, ranPiInSettle = false;
+  for (; now < 70000000; now += 1000) {
+    if (pl.step(mc.duty())) {
       PulseResult r = trk.onRawPulse(now);
       newSample = r.accepted;
     }
     trk.update(now);
     mc.tick(now, trk.rpmValid(now), trk.rpmFiltered(), newSample);
     newSample = false;
-    if (now == 20000000) mc.setTarget(80.f);
+    if (now == 1000000) dutyAt1s = mc.duty();
+    if (now > 300000 && now < 2900000) {
+      settleOk &= (mc.state() == MotorControl::State::Settle);
+      if (mc.duty() != dutyAt1s && dutyAt1s >= 0.f && now > 1000000) ranPiInSettle = true;  // duty must stay at the feed-forward
+    }
+    if (now == 2900000) settleEndDuty = mc.duty();
+    if (now > 20000000 && now < 40000000 && pl.rpm > maxAfter) maxAfter = pl.rpm;
+    if (now == 40000000) mc.setTarget(80.f);
   }
+  (void)dutyAt28;
+  CHECK(settleOk, "state stays SETTLE for the first 3 s");
+  CHECK(!ranPiInSettle && fabsf(settleEndDuty - dutyAt1s) < 1e-6f, "duty is held open loop during the settle (%.3f -> %.3f)", dutyAt1s, settleEndDuty);
   CHECK(trk.locked(), "locked");
   CHECK(mc.state() == MotorControl::State::Run, "state %s", MotorControl::stateName(mc.state()));
   CHECK(fabsf(trk.rpmFiltered() - 80.f) < 3.f, "final rpm %f", trk.rpmFiltered());
-  printf("  final rpm %.2f duty %.3f\n", trk.rpmFiltered(), mc.duty());
+  CHECK(maxAfter < 120.f * 1.12f, "no big overshoot at 120 RPM target (max %f)", maxAfter);
+  printf("  final rpm %.2f duty %.3f, learned %.5f duty/RPM (plant true %.5f)\n", trk.rpmFiltered(), mc.duty(), mc.dutyPerRpm(), 1.0 / 160.0);
+  CHECK(fabsf(mc.dutyPerRpm() - 1.f / 160.f) < 0.0015f, "feed-forward learned %f", mc.dutyPerRpm());
+
+  // manual PWM found 96 RPM, then "closed loop": continue from the current duty, no kick, no settle
+  {
+    MotorControl m2(mp, 100.f);
+    RotorTracker t2(rp);
+    Plant p2;
+    int64_t t = 0;
+    const float manual = 0.60f;
+    bool ns = false;
+    for (; t < 15000000; t += 1000) {
+      if (p2.step(manual)) ns = t2.onRawPulse(t).accepted;
+      t2.update(t);
+      ns = false;
+    }
+    m2.resume(manual, t2.rpmValid(t), t2.rpmFiltered(), t);
+    CHECK(m2.state() == MotorControl::State::Run, "resume -> RUN (%s)", MotorControl::stateName(m2.state()));
+    CHECK(fabsf(m2.duty() - manual) < 1e-6f, "no duty jump at the hand-over");
+    float jump = 0.f;
+    for (int64_t k = 0; k < 60000000; k += 1000, t += 1000) {
+      if (p2.step(m2.duty())) ns = t2.onRawPulse(t).accepted;
+      t2.update(t);
+      m2.tick(t, t2.rpmValid(t), t2.rpmFiltered(), ns);
+      ns = false;
+      if (k < 3000000) jump = fmaxf(jump, fabsf(m2.duty() - manual));
+    }
+    CHECK(jump < 0.12f, "smooth hand-over (max duty change %.3f in 3 s)", jump);
+    CHECK(fabsf(t2.rpmFiltered() - 100.f) < 3.f, "holds 100 RPM after the hand-over: %f", t2.rpmFiltered());
+    printf("  hand-over: final rpm %.2f duty %.3f\n", t2.rpmFiltered(), m2.duty());
+  }
+
   // stall fault: no pulses at all
   MotorControl dead(mp, 100.f);
   dead.enable(true, 0);
-  for (int64_t t = 0; t < 20000000; t += 1000) dead.tick(t, false, 0.f, false);
+  for (int64_t t = 0; t < 25000000; t += 1000) dead.tick(t, false, 0.f, false);
   CHECK(dead.state() == MotorControl::State::Fault, "stall fault");
 }
 
@@ -202,14 +294,18 @@ static Quat truthAtt(float tS) {
               qmul(qaxis(0, 1, 0, -10.f * sinf(0.5f * tS) * kDegToRad), qaxis(1, 0, 0, 15.f * sinf(0.7f * tS) * kDegToRad)));
 }
 
-static void testEndToEnd(bool startOnOddPulse, bool room = false) {
-  printf("[end to end, first pulse %s%s]\n", startOnOddPulse ? "on the other magnet" : "on magnet 0", room ? ", ROOM frame" : "");
+static void testEndToEnd(bool startOnOddPulse, bool room = false, int n = 2) {
+  printf("[end to end, %d magnet(s), first pulse %s%s]\n", n, startOnOddPulse ? "on the other magnet" : "on magnet 0", room ? ", ROOM frame" : "");
+  const float slotDeg = 360.f / (float)n;
   const float rpm = 100.f, omega = rpm * 6.f;  // deg/s
   const float xmin = -1.0f, xmax = 3.0f, ymin = -1.5f, ymax = 1.5f;  // room, axis at the origin
   GeometryParams g;
   g.axisPos = {0.f, 0.f, 0.1f};
   g.radialM[0] = g.radialM[1] = 0.f;
-  RotorTracker trk;
+  g.pulsesPerRev = n;
+  RotorParams rpe;
+  rpe.pulsesPerRev = n;
+  RotorTracker trk(rpe);
   SimActuator act;
   ElevationParams ep;
   ElevationScanner elev(act, ep);
@@ -230,10 +326,10 @@ static void testEndToEnd(bool startOnOddPulse, bool room = false) {
   int64_t nextStatus = 0;
 
   // truth: sensor A azimuth is (a0 + omega t). Pulses happen when a == 0 or 180 (mod 360).
-  float a0 = startOnOddPulse ? 180.f - 20.f : 360.f - 20.f;  // 20 deg before the first pulse
+  float a0 = (n == 2 && startOnOddPulse) ? 180.f - 20.f : 360.f - 20.f;  // 20 deg before the first pulse
   const int64_t dtUs = 100;
   int64_t nextA = 0, nextB = 5000;
-  float lastPhase180 = fmodf(a0, 180.f);
+  float lastPhase180 = fmodf(a0, slotDeg);
   int pulseNo = 0;
   elev.begin(0);
   bool started = false;
@@ -241,11 +337,11 @@ static void testEndToEnd(bool startOnOddPulse, bool room = false) {
   const int64_t periodUs = 33000, budget = 33000;
   for (tNow = 0; tNow < 60000000; tNow += dtUs) {
     const float aTrue = a0 + omega * (float)tNow * 1e-6f;
-    const float ph = fmodf(aTrue, 180.f);
+    const float ph = fmodf(aTrue, slotDeg);
     if (ph < lastPhase180) {  // magnet passed the reed
       PulseResult r = trk.onRawPulse(tNow);
       for (int k = 0; k < r.nEvents; ++k) eng.onPulse(r.events[k]);
-      if (pulseNo == 0) {
+      if (n == 2 && pulseNo == 0) {
         // first slot parity decides which half the firmware assumes; align via heading flip
         const bool trueIsParity1 = fmodf(aTrue, 360.f) > 90.f && fmodf(aTrue, 360.f) < 270.f;
         if (trueIsParity1) eng.flipHeading();
@@ -669,12 +765,15 @@ static void testResearchCommands() {
 int main() {
   testParser();
   testTextStream();
+  testRotor1();
   testRotor();
   testGeometry();
   testMotor();
   testEndToEnd(false);
   testEndToEnd(true);
   testEndToEnd(false, true);
+  testEndToEnd(false, false, 1);
+  testEndToEnd(false, true, 1);
   testAttitude();
   testSpsc();
   testMountElevation();

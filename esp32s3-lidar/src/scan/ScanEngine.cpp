@@ -72,8 +72,10 @@ void ScanEngine::abort(const char* why, int64_t now) {
 void ScanEngine::onPulse(const PulseEvent& ev) { elev_.onPulse(ev.tUs, ev.slot); }
 
 float ScanEngine::azimuthFor(int sensor, const RotorAngle& ra) const {
-  const uint32_t parity = (ra.slot + (flip_ ? 1u : 0u)) & 1u;  // unresolved 180 deg index
-  const float base = geom_.reedAzDeg + 180.f * (float)parity + (float)geom_.rotDir * ra.phaseDeg;
+  // One magnet: idx is always 0 (unique heading). Two magnets: idx = unresolved 0/1 index -> 0 or 180 deg.
+  const uint32_t n = geom_.pulsesPerRev < 1 ? 1u : (uint32_t)geom_.pulsesPerRev;
+  const uint32_t idx = (ra.slot + (flip_ ? 1u : 0u)) % n;
+  const float base = geom_.reedAzDeg + (360.f / (float)n) * (float)idx + (float)geom_.rotDir * ra.phaseDeg;
   return wrap360(base + geom_.mountAzDeg[sensor]);
 }
 

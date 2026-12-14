@@ -13,6 +13,7 @@ struct GeometryParams {
   float mountAzDeg[2] = {0.f, 180.f}; // sensor azimuth relative to the rotor reference
   float mountElDeg[2] = {0.f, 0.f};   // fixed mounting pitch of each sensor (+ = up), added to the servo elevation
   float reedAzDeg = 0.f;              // azimuth of mount-0 when a magnet is at the reed (parity 0)
+  int pulsesPerRev = 1;               // magnets on the rotor: 1 = unique heading, 2 = phase only modulo 180 deg
   int rotDir = +1;                    // +1: azimuth increases with rotation
   ElevationModel model = ElevationModel::PerSensor;
   float fovDeg = 27.f;

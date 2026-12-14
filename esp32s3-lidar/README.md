@@ -291,3 +291,18 @@ With the stream on and the IMU online the firmware sends `@Q,t,qw,qx,qy,qz` ever
 * Both sensors level (`kSensorMountElevDeg = {0, 0}`); ROI 8x8 centred on SPAD 199 (`kTofRoiSize`, `kTofRoiCenter`, `kTofFovDeg = 19.5`, [ASSUMED] from ST's ~1 deg per SPAD row; set 16 to return to 27 deg).
 * Boot: Long, 33/33 ms, 60-3500 mm, 1.5 Mcps. Reed: 1.5 ms interrupt mask + 30 ms acceptance debounce + level check in the ISR.
 * Dashboard **Default** button (next to Fast / Balanced / Reach) applies the same ToF values plus Room frame, 12 s, 4 m, height colour, Both; the same values are the page-load defaults.
+
+## 18. One magnet, speed hold, 3 s settle, ToF period fix
+
+**One magnet.** `cfg::kPulsesPerRev = 1`: one reed pulse per revolution, so the azimuth is unique (no 180 deg ghost, `flip` has no effect). Set it to 2 only for the old two-magnet rotor. Reed debounce is now 50 ms, lock after 3 pulses, min/max pulse interval 100 ms / 6 s.
+
+**ToF 33 / 62 ms alternation (cause found by reading the driver, not yet confirmed on the board).** The Pololu `startContinuous(ms)` writes `ms * osc_calibrate_val`; ST's reference writes `ms * 1.075 * osc_calibrate_val`. The sensor therefore ran 7.5 % too fast (33 ms asked, 30.7 ms real, matching the measured 30 to 31 ms) which is shorter than the 33 ms budget, so it skipped every second cycle. Fix: `TofArray::impArg()` multiplies by `kTofImpScale = 1.075`, and the real period is forced to at least budget + `kTofPeriodMarginMs` (3 ms, **assumed**; raise it if `ok` rate still alternates). Defaults: Long 33/36 ms (about 28 Hz per sensor), Short 20/23 ms (about 43 Hz). The `tofcfg` reply says when the period was raised.
+
+**Motor.** Feed-forward duty = target x dutyPerRpm; a slow PI trims it (`kKp 0.0008`, `kKi 0.0010`, integral limit 0.25, **assumed gains, tune on the motor**). dutyPerRpm is learned while within 8 % of the target, with the integrator compensated so the output never jumps. Soft start: duty may rise 50 %/s.
+- **SETTLE**: for `kStartupSettleMs = 3000` after every start (manual PWM or closed loop) the duty is held, the PI is frozen, and ToF samples are not added to the cloud (they are still logged in the research files).
+- **Manual to closed loop**: find the PWM that gives about the target RPM, then `rpm 100` and `pwm auto` (dashboard: Hold target RPM). The current PWM becomes the feed-forward, no kick, no new settle.
+- Motor state shown: `SETTLE`, `MANUAL`, `RUN`, `SPINUP`, `FAULT` (a stale `FAULT` was shown under manual PWM before).
+
+**Dashboard.** Target RPM field, Hold / Release button, target-error row, SETTLE countdown. Period box follows "= budget + 3 ms". The Fast / Balanced / Reach buttons now work (they had no click handler): Short 20 ms max 1300 mm, Medium 33 ms max 2900 mm, Long 50 ms max 3500 mm. Research files use `pulse_slot` and `pulse_interval_*` and drop corrupt serial lines (`rejected_corrupt_lines`).
+
+Tested on the host only (simulated motor, scan geometry, GUI demo); nothing has run on the real board.

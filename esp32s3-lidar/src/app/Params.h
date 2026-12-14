@@ -21,6 +21,7 @@ inline lidar::GeometryParams makeGeometry() {
     g.mountElDeg[i] = cfg::kSensorMountElevDeg[i];
   }
   g.reedAzDeg = cfg::kReedAzimuthDeg;
+  g.pulsesPerRev = cfg::kPulsesPerRev;
   g.rotDir = cfg::kRotationDir >= 0 ? +1 : -1;
   g.model = cfg::kElevationModel == cfg::kElevModelHeadTilt ? lidar::ElevationModel::HeadTilt
                                                             : lidar::ElevationModel::PerSensor;
@@ -35,8 +36,9 @@ inline lidar::RotorParams makeRotorParams() {
   p.lockTolerance = cfg::kLockTolerance;
   p.lockIntervals = cfg::kLockIntervals;
   p.lostFactor = cfg::kLostFactor;
-  p.absMinIntervalUs = cfg::kMinPlausibleHalfUs;
-  p.absMaxIntervalUs = cfg::kMaxPlausibleHalfUs;
+  p.pulsesPerRev = cfg::kPulsesPerRev;
+  p.absMinIntervalUs = cfg::kMinPlausibleIntervalUs;
+  p.absMaxIntervalUs = cfg::kMaxPlausibleIntervalUs;
   p.rpmAlpha = cfg::kRpmFilterAlpha;
   return p;
 }
@@ -51,6 +53,9 @@ inline lidar::MotorParams makeMotorParams() {
   p.maxDuty = cfg::kMaxDuty;
   p.kickDuty = cfg::kKickDuty;
   p.kickMs = cfg::kKickMs;
+  p.settleMs = cfg::kStartupSettleMs;
+  p.ffLearnGain = cfg::kFfLearnGain;
+  p.ffLearnBand = cfg::kFfLearnBand;
   p.noPulseTimeoutMs = cfg::kNoPulseTimeoutMs;
   p.searchStepMs = cfg::kSearchStepMs;
   p.searchStep = cfg::kSearchStep;
@@ -81,7 +86,7 @@ inline lidar::ScanParams makeScanParams() {
   p.minRangeMm = cfg::kMinValidRangeMm;
   p.maxRangeMm = cfg::kMaxValidRangeMm;
   p.minSignalMcps = cfg::kMinSignalMcps;
-  p.dwellPulses = 2 * cfg::kRevsPerElevation;
+  p.dwellPulses = cfg::kPulsesPerRev * cfg::kRevsPerElevation;
   p.requireBothSensors = cfg::kRequireBothSensors;
   return p;
 }
