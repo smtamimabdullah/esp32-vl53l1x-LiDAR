@@ -655,7 +655,7 @@ static void testMountElevation() {
   g.model = lidar::ElevationModel::HeadTilt;
   CHECK(fabsf(lidar::makeRay(g, 0, 0.f, ax0).elDeg - 11.f) < 0.01f, "mount pitch in head-tilt model");
   // the app config really carries it
-  CHECK(cfg::kSensorMountElevDeg[0] >= 10.f && cfg::kSensorMountElevDeg[0] <= 12.f, "config A mount elevation");
+  CHECK(cfg::kSensorMountElevDeg[0] == 0.f && cfg::kSensorMountElevDeg[1] == 0.f, "both sensors level (0 deg)");
 }
 
 static void testResearchCommands() {

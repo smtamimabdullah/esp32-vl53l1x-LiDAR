@@ -1,6 +1,7 @@
 #include "drivers/ReedSwitch.h"
 
 #include <driver/gpio.h>
+#include <hal/gpio_ll.h>
 #include <esp_timer.h>
 
 namespace drivers {
@@ -9,6 +10,7 @@ void ReedSwitch::begin(int pin, uint32_t debounceUs, bool fallingEdge, uint32_t 
   pin_ = pin;
   debounceUs_ = debounceUs;
   blankUs_ = blankUs;
+  activeLevel_ = fallingEdge ? 0 : 1;
   head_ = tail_ = 0;
   lastUs_ = INT64_MIN / 2;
   pinMode(pin_, INPUT_PULLUP);
@@ -25,7 +27,7 @@ void IRAM_ATTR ReedSwitch::onEdge() {
     masked_ = true;
     gpio_intr_disable((gpio_num_t)pin_);
   }
-  if (t - lastUs_ < debounceUs_) {
+  if (gpio_ll_get_level(&GPIO, (uint32_t)pin_) != activeLevel_ || t - lastUs_ < debounceUs_) {  // spike (contact not closed) or inside the debounce window
     bounce_ = bounce_ + 1;
     return;
   }

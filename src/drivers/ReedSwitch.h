@@ -28,6 +28,7 @@ class ReedSwitch {
   volatile int64_t buf_[kDepth];
   volatile uint8_t head_ = 0, tail_ = 0;
   int64_t blankUs_ = 0;
+  int activeLevel_ = 0;  // pin level while the contact is closed
   volatile int64_t edgeUs_ = 0;
   volatile bool masked_ = false;
   volatile int64_t lastUs_ = INT64_MIN / 2;

@@ -33,15 +33,17 @@ constexpr uint8_t  kTofAddr[kNumSensors] = {0x30, 0x31};         // [CONFIRMED]
 constexpr bool     kXshutReleaseHighZ = true;   // [ASSUMED] release XSHUT as INPUT (module pull-up enables the sensor).
                                                 //   false = drive XSHUT HIGH (use if your module has no pull-up).
 constexpr uint32_t kI2cClockHz = 400000;        // [ASSUMED] 400 kHz; VL53L1X supports up to 1 MHz
-constexpr int      kTofDistanceMode = 1;        // [ASSUMED] 0=Short(~1.3m) 1=Medium(~2.9m) 2=Long(~3.6m) (dark, datasheet typ.)
+constexpr int      kTofDistanceMode = 2;        // 0=Short(~1.3m) 1=Medium(~2.9m) 2=Long(~3.6m) (dark, datasheet typ.); Long = boot default
 constexpr uint32_t kTofTimingBudgetUs = 33000;  // [ASSUMED] 33 ms = minimum for Medium/Long in the Pololu driver
 constexpr uint32_t kTofPeriodMs = 33;           //           inter-measurement period, must be >= budget
-constexpr float    kTofFovDeg = 27.0f;          // [CONFIRMED] full native FoV; ROI is NEVER reduced
+constexpr float    kTofFovDeg = 19.5f;          // [ASSUMED] FoV of the 8x8 ROI below (ST: 16x16 = 27 deg, about 1 deg per SPAD row down to 4x4 = 15 deg)
+constexpr uint8_t  kTofRoiSize = 8;             // SPAD ROI width = height (16 = full 27 deg, min 4)
+constexpr uint8_t  kTofRoiCenter = 199;         // optical centre SPAD of the array
 constexpr uint32_t kTofPollIntervalUs = 2000;   // data-ready poll interval per sensor
 constexpr int32_t  kTofTimestampBiasUs = 1000;  // [ASSUMED] detection latency subtracted from the data-ready time
-constexpr uint16_t kMinValidRangeMm = 40;       // [ASSUMED]
-constexpr uint16_t kMaxValidRangeMm = 3600;     // [ASSUMED]
-constexpr float    kMinSignalMcps = 0.0f;       // [ASSUMED] 0 = disabled; raise to reject weak returns
+constexpr uint16_t kMinValidRangeMm = 60;       // boot filter
+constexpr uint16_t kMaxValidRangeMm = 3500;     // boot filter
+constexpr float    kMinSignalMcps = 1.5f;       // boot filter (0 = disabled)
 constexpr uint32_t kTofStaleMs = 500;           // no data for this long -> re-initialise that sensor
 constexpr uint32_t kTofRetryMs = 2000;          // first retry interval for an offline sensor
 constexpr uint32_t kTofRetryMaxMs = 30000;      // retries back off (x2) up to this: a dead sensor must not keep stealing the bus every 2 s
@@ -52,7 +54,7 @@ constexpr bool     kStoreInvalidPoints = false; // true: keep invalid readings i
 // ---- Reed switch / rotor timing ---------------------------------------------------
 constexpr bool     kReedFallingEdge = true;     // INPUT_PULLUP, switch closes to GND -> FALLING edge
 constexpr uint32_t kReedBlankUs = 1500;         // after EVERY edge the GPIO interrupt is masked for this long (re-enabled by the IO task, <= 1 ms later): bounce bursts no longer fire ISRs at all
-constexpr uint32_t kReedDebounceUs = 20000;     // hard ISR debounce. 350 RPM = 85 ms between pulses, so up to ~40 ms is safe; 20 ms swallows reed chatter / motor EMI bursts (was 3 ms: 14000 edges for 630 pulses)
+constexpr uint32_t kReedDebounceUs = 30000;     // hard ISR debounce. 350 RPM = 85 ms between pulses, so up to ~40 ms is safe; 20 ms swallows reed chatter / motor EMI bursts (was 3 ms: 14000 edges for 630 pulses)
 constexpr float    kReedMinIntervalFrac = 0.5f; // after lock: reject pulses closer than 50 % of expected interval
 constexpr float    kReedMissedTolerance = 0.3f; // gap ~ integer multiple (+-0.3) of expected -> missed pulse(s) re-inserted
 constexpr int      kLockIntervals = 3;          // consecutive consistent intervals needed for lock (<=3)
@@ -95,7 +97,7 @@ constexpr float kRotorAxisXM = 0.0f;            // [ASSUMED] rotor axis position
 constexpr float kRotorAxisYM = 0.0f;
 constexpr float kRotorAxisZM = 0.0f;
 constexpr float kSensorRadialM[kNumSensors] = {0.0f, 0.0f};  // [ASSUMED] axis -> sensor window distance (m) - MEASURE
-constexpr float kSensorMountElevDeg[kNumSensors] = {11.0f, 0.0f};  // [ASSUMED 11 deg; you measured +10..+12] FIXED mounting pitch of each ToF (+ = beam tilted up). Added to the servo elevation in every ray; A = +11, B = level
+constexpr float kSensorMountElevDeg[kNumSensors] = {0.0f, 0.0f};  // [ASSUMED 11 deg; you measured +10..+12] FIXED mounting pitch of each ToF (+ = beam tilted up). Added to the servo elevation in every ray; A = +11, B = level
 constexpr float kSensorZM[kNumSensors] = {0.0f, 0.0f};       // [ASSUMED] sensor height above rotor-axis origin (m)
 constexpr float kSensorRangeBiasMm[kNumSensors] = {0.0f, 0.0f}; // [ASSUMED] range calibration offset per sensor
 

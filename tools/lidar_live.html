@@ -215,7 +215,7 @@
       </div>
     </div>
     <div class="card">
-      <h2>ToF settings (both sensors, full 27° FoV)</h2>
+      <h2>ToF settings (both sensors, 8x8 ROI, about 19.5° FoV)</h2>
       <div class="grid2">
         <span class="lbl">Distance mode</span><select id="tfMode"><option value="short">Short (to ~1.3 m)</option><option value="medium" selected>Medium (to ~2.9 m)</option><option value="long">Long (to ~3.6 m)</option></select>
         <span class="lbl">Timing budget ms</span><input type="number" id="tfBudget" value="33" min="20" max="500" step="1">
@@ -225,7 +225,7 @@
         <span class="lbl">Min signal Mcps</span><span class="lbl" style="display:flex;gap:6px;align-items:center"><input type="range" id="flSigS" min="0" max="20" step="0.1" value="0" style="flex:1"><input type="number" id="flSig" value="0" min="0" max="20" step="0.1" style="width:64px"></span>
       </div>
       <div class="btns"><button id="btnTof" class="primary">Apply ToF</button><button id="btnFilter">Apply range filter</button>
-        <button class="small" data-preset="short,20">Fast</button><button class="small" data-preset="medium,33">Balanced</button><button class="small" data-preset="long,50">Reach</button></div>
+        <button class="small primary" id="btnDefault" title="Long, 33/33 ms, 60-3500 mm, 1.5 Mcps, Room frame, 12 s, 4 m, height, Both">Default</button><button class="small" data-preset="short,20">Fast</button><button class="small" data-preset="medium,33">Balanced</button><button class="small" data-preset="long,50">Reach</button></div>
       <div class="note">Rate per sensor is about 1000 / period. Minimum budget 20 ms (short) or 33 ms (medium/long); the period must be at least the budget. Min start distance and Valid range are the same filter (cm / mm) and also hide nearer points in the Live and Capture views. <span id="tfActive" class="mono"></span></div>
     </div>
     <div class="card">
@@ -492,7 +492,7 @@ function finishCapture() {
 }
 function plyText(pts) {
   const L = ["ply", "format ascii 1.0", "comment view export (live buffer or scan capture), " + frameName() + ", X forward Y left Z up, metres",
-    "comment sensor 0=A (orange) 1=B (blue); each point is the centre of a 27 deg FoV",
+    "comment sensor 0=A (orange) 1=B (blue); each point is the centre of a 19.5 deg FoV (8x8 ROI)",
     "element vertex " + pts.length, "property float x", "property float y", "property float z",
     "property uchar red", "property uchar green", "property uchar blue", "property uchar sensor",
     "property ushort range_mm", "property float signal_mcps", "property float ambient_mcps",
@@ -634,9 +634,9 @@ const Sim = {
     else if (c) this.say("error: unknown command, type 'help'");
   },
   calib() {
-    this.say("@C," + JSON.stringify({ frame: "X forward, Y left, Z up (vehicle)", pulses_per_rev: 2, rot_dir: 1, reed_az_deg: 0, rotor_axis_m: [0, 0, 0], fov_deg: 27,
+    this.say("@C," + JSON.stringify({ frame: "X forward, Y left, Z up (vehicle)", pulses_per_rev: 2, rot_dir: 1, reed_az_deg: 0, rotor_axis_m: [0, 0, 0], fov_deg: 19.5,
       tof: { mode: this.mode, budget_ms: this.budget, period_ms: this.period, i2c_hz: 400000 },
-      sensors: [{ addr: 48, mount_az_deg: 0, mount_el_deg: 11, radial_m: 0, z_m: 0, range_bias_mm: 0 }, { addr: 49, mount_az_deg: 180, mount_el_deg: 0, radial_m: 0, z_m: 0, range_bias_mm: 0 }],
+      sensors: [{ addr: 48, mount_az_deg: 0, mount_el_deg: 0, radial_m: 0, z_m: 0, range_bias_mm: 0 }, { addr: 49, mount_az_deg: 180, mount_el_deg: 0, radial_m: 0, z_m: 0, range_bias_mm: 0 }],
       imu: { enabled: 1, addr: 104, gyro_range_dps: 500, accel_range_g: 4, dlpf: 3, latency_us: 4800, mount: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], gyro_bias_dps: [0.12, -0.08, 0.05], cal_state: 2 } }));
   },
   exportPly() {
@@ -1020,7 +1020,7 @@ function draw() {
     const c = COLORS[s], o = proj(0, 0, 0.1, v, sc), q = proj(p.x, p.y, p.z, v, sc);
     ctx.strokeStyle = "rgba(" + c.join(",") + ",0.9)"; ctx.beginPath(); ctx.moveTo(o[0], o[1]); ctx.lineTo(q[0], q[1]); ctx.stroke();
     if ($("showFov").checked && S.view === "top") {
-      const r = Math.hypot(p.x, p.y), az = Math.atan2(p.y, p.x), half = 13.5 * Math.PI / 180;
+      const r = Math.hypot(p.x, p.y), az = Math.atan2(p.y, p.x), half = 9.75 * Math.PI / 180;
       const a1 = proj(r * Math.cos(az - half), r * Math.sin(az - half), 0, v, sc), a2 = proj(r * Math.cos(az + half), r * Math.sin(az + half), 0, v, sc);
       ctx.fillStyle = "rgba(" + c.join(",") + ",0.13)"; ctx.beginPath(); ctx.moveTo(o[0], o[1]); ctx.lineTo(a1[0], a1[1]); ctx.lineTo(a2[0], a2[1]); ctx.closePath(); ctx.fill();
     }
@@ -1075,6 +1075,19 @@ $("btnMotorToggle").addEventListener("click", () => {   // single Motor ON / OFF
   if (S.motorOn) { setPwm(0, true); return; }
   setPwm(+$("rpmSlider").value > 0 ? $("rpmSlider").value : S.lastPwm, true);
 });
+function applyDefaults(send_) {   // one-click Default: ToF + filter + viewport; also run once at page load (without sending)
+  $("tfMode").value = "long"; $("tfBudget").value = 33; $("tfPeriod").value = 33; $("tfSame").checked = true; $("tfPeriod").disabled = true;
+  $("flMin").value = 60; $("flMax").value = 3500; $("flSig").value = 1.5; $("flSigS").value = 1.5; syncMinStart("mm");
+  const setv = (id, v, ev) => { $(id).value = v; $(id).dispatchEvent(new Event(ev || "input")); };
+  $("frameSel").value = "room";
+  setv("persist", 12); setv("maxr", 4); setv("colorMode", "height", "change"); setv("dataMode", "both", "change");
+  if (send_ && S.connected) {
+    send("frame room");
+    $("btnTof").click(); $("btnFilter").click();
+    flash("Default applied: Long 33/33 ms, 60-3500 mm, 1.5 Mcps, Room frame");
+  }
+}
+$("btnDefault").addEventListener("click", () => applyDefaults(true));
 $("btnTof").addEventListener("click", () => {
   const m = $("tfMode").value, b = +$("tfBudget").value, p = $("tfSame").checked ? b : +$("tfPeriod").value;
   if (!(b >= MIN_BUDGET[m])) return flash("budget must be at least " + MIN_BUDGET[m] + " ms in " + m + " mode");
@@ -1327,6 +1340,7 @@ for (const id of ["exId", "exOp", "exEnv", "exTarget", "exSurf", "exNotes", "rsC
 for (const id of ["exOp", "exEnv", "exTarget", "exSurf"]) { try { const v = localStorage.getItem("lidar_" + id); if (v) $(id).value = v; } catch (e) {} }
 setInterval(() => Research.refresh(), 1000);
 
+applyDefaults(false);
 setConn(false, "not connected");
 if (!("serial" in navigator)) flash("This browser has no Web Serial. Use Chrome or Edge on a desktop (Demo still works).");
 setInterval(updateMetrics, 500);

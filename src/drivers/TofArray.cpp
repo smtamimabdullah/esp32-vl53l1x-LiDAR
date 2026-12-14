@@ -66,6 +66,7 @@ bool TofArray::initOne(int i, int64_t nowUs) {
       }
       if (ok) ok = d.setDistanceMode(static_cast<VL53L1X::DistanceMode>(cfg_.mode));
       if (ok) ok = d.setMeasurementTimingBudget(cfg_.budgetUs);
+      if (ok) { d.setROISize(cfg::kTofRoiSize, cfg::kTofRoiSize); d.setROICenter(cfg::kTofRoiCenter); }  // 8x8 SPADs, about 19.5 deg
       // NOTE: setROISize() is deliberately never called -> full 16x16 SPAD array = native 27 deg FoV.
       if (ok) d.startContinuous(cfg_.periodMs);
       else bus_->recover();  // a half-finished init may have left the bus in a bad state
@@ -111,6 +112,8 @@ bool TofArray::applyTo(int i, const TofConfig& c) {
   // setDistanceMode() re-applies the old budget internally (result ignored), then the wanted budget is set and checked.
   bool ok = d.setDistanceMode(static_cast<VL53L1X::DistanceMode>(c.mode));
   ok = ok && d.setMeasurementTimingBudget(c.budgetUs * 1UL);
+  d.setROISize(cfg::kTofRoiSize, cfg::kTofRoiSize);
+  d.setROICenter(cfg::kTofRoiCenter);
   d.startContinuous(c.periodMs);
   nextPollUs_[i] = 0;
   st_[i].lastDataUs = esp_timer_get_time();  // restart the stale-data watchdog
