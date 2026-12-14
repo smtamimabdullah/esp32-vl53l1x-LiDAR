@@ -19,6 +19,10 @@ struct TofConfig {
   uint8_t mode = (uint8_t)cfg::kTofDistanceMode;  // 0 short, 1 medium, 2 long
   uint32_t budgetUs = cfg::kTofTimingBudgetUs;
   uint32_t periodMs = cfg::kTofPeriodMs;
+  uint8_t roiW = (uint8_t)cfg::kTofRoiSize;      // SPAD ROI width 4..16 (which way it points on your board: see README 19)
+  uint8_t roiH = (uint8_t)cfg::kTofRoiSize;      // SPAD ROI height 4..16
+  uint8_t roiCentre = (uint8_t)cfg::kTofRoiCenter;  // zone A centre SPAD, 199 = optical centre of the 16x16 array
+  int16_t zoneB = -1;                            // >= 0: second zone centre; the sensor alternates A / B every reading (stop -> ROI -> start)
 };
 
 struct TofStatus {
@@ -26,6 +30,7 @@ struct TofStatus {
   uint32_t samples = 0, valid = 0, i2cErrors = 0, inits = 0, initFailures = 0;
   uint32_t lateDrops = 0, busSkips = 0;  // late: polling gap too long for a trustworthy timestamp; skips: bus mutex not obtained
   int64_t lastDataUs = 0;
+  uint8_t zone = 0;  // zone used by the NEXT measurement
   lidar::TofSample last;
 };
 

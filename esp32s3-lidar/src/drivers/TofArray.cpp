@@ -112,8 +112,9 @@ bool TofArray::applyTo(int i, const TofConfig& c) {
   // setDistanceMode() re-applies the old budget internally (result ignored), then the wanted budget is set and checked.
   bool ok = d.setDistanceMode(static_cast<VL53L1X::DistanceMode>(c.mode));
   ok = ok && d.setMeasurementTimingBudget(c.budgetUs * 1UL);
-  d.setROISize(cfg::kTofRoiSize, cfg::kTofRoiSize);
-  d.setROICenter(cfg::kTofRoiCenter);
+  d.setROISize(c.roiW, c.roiH);
+  d.setROICenter(c.roiCentre);
+  st_[i].zone = 0;
   d.startContinuous(impArg(c.periodMs));
   nextPollUs_[i] = 0;
   st_[i].lastDataUs = esp_timer_get_time();  // restart the stale-data watchdog
@@ -126,6 +127,8 @@ bool TofArray::configure(const TofConfig& c, const char** why) {
   if (c.mode > 2) msg = "mode must be short, medium or long";
   else if (c.budgetUs < minBudgetUs(c.mode)) msg = "budget below the documented minimum (20 ms short, 33 ms medium/long)";
   else if (c.budgetUs > 500000UL) msg = "budget above 500 ms";
+  else if (c.roiW < 4 || c.roiW > 16 || c.roiH < 4 || c.roiH > 16) msg = "ROI width and height must be 4..16";
+  else if (c.zoneB > 255 || c.zoneB < -1) msg = "zone B centre must be 0..255";
   if (msg) {
     if (why) *why = msg;
     return false;
@@ -220,6 +223,7 @@ bool TofArray::poll(int64_t now, lidar::TofSample& out) {
     const auto& r = d.ranging_data;
     lidar::TofSample s;
     s.sensor = (uint8_t)i;
+    s.zone = st_[i].zone;  // the ROI this measurement was taken with
     s.tReadyUs = tReady;
     // Integration window: ended just before the data-ready flag was seen.
     s.tMidUs = tReady - cfg::kTofTimestampBiasUs - (int64_t)(cfg_.budgetUs / 2);
@@ -236,6 +240,17 @@ bool TofArray::poll(int64_t now, lidar::TofSample& out) {
     // shortly before the next one is due. The IMU and the other sensor get the bus in between.
     nextPollUs_[i] = tReady + (int64_t)cfg_.periodMs * 1000 - (int64_t)cfg::kTofEarlyWakeUs;
     lastCheckUs_[i] = nextPollUs_[i];  // nothing can be missed before that: keeps the late-sample rule honest
+    if (cfg_.zoneB >= 0) {
+      // Two-zone mode: the ROI is only guaranteed to apply to a fresh ranging start, so every reading costs a stop / ROI / start.
+      // [ASSUMED] this halves the rate or worse (restart + first-range overhead); measure with `rawlog on`.
+      d.stopContinuous();
+      st_[i].zone ^= 1u;
+      d.setROICenter(st_[i].zone ? (uint8_t)cfg_.zoneB : cfg_.roiCentre);
+      d.startContinuous(impArg(cfg_.periodMs));
+      const int64_t tNow = esp_timer_get_time();
+      nextPollUs_[i] = tNow + (int64_t)cfg_.budgetUs - (int64_t)cfg::kTofEarlyWakeUs;
+      lastCheckUs_[i] = nextPollUs_[i];
+    }
     out = s;
     return true;
   }

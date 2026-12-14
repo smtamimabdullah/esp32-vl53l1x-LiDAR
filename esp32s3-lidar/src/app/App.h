@@ -82,6 +82,7 @@ class App {
   int64_t lastSweepTryUs_ = 0;
   bool manualDuty_ = false;
   float manualDutyValue_ = 0.f;
+  float zoneSplitDeg_ = 0.f;         // azimuth distance between ROI zone A and B (0 = one zone)
   int64_t manualSettleUntilUs_ = 0;  // manual PWM: speed not trusted / no cloud points until then
   bool motorWasRunning_ = false;
   bool monitor_ = true;

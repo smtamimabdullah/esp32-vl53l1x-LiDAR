@@ -71,12 +71,13 @@ void ScanEngine::abort(const char* why, int64_t now) {
 
 void ScanEngine::onPulse(const PulseEvent& ev) { elev_.onPulse(ev.tUs, ev.slot); }
 
-float ScanEngine::azimuthFor(int sensor, const RotorAngle& ra) const {
+float ScanEngine::azimuthFor(int sensor, const RotorAngle& ra, int zone) const {
   // One magnet: idx is always 0 (unique heading). Two magnets: idx = unresolved 0/1 index -> 0 or 180 deg.
   const uint32_t n = geom_.pulsesPerRev < 1 ? 1u : (uint32_t)geom_.pulsesPerRev;
   const uint32_t idx = (ra.slot + (flip_ ? 1u : 0u)) % n;
   const float base = geom_.reedAzDeg + (360.f / (float)n) * (float)idx + (float)geom_.rotDir * ra.phaseDeg;
-  return wrap360(base + geom_.mountAzDeg[sensor]);
+  const float zoneOff = zoneSplitDeg_ == 0.f ? 0.f : (zone ? 0.5f : -0.5f) * zoneSplitDeg_;  // zone B looks half the split to one side, A to the other
+  return wrap360(base + geom_.mountAzDeg[sensor] + zoneOff);
 }
 
 bool ScanEngine::currentRay(int sensor, int64_t now, Ray* out) const {
@@ -110,7 +111,7 @@ void ScanEngine::onSample(const TofSample& s) {
   }
 
   const float axis[2] = {w.axisDeg[0], w.axisDeg[1]};
-  const Ray ray = makeRay(geom_, si, azimuthFor(si, ra), axis);
+  const Ray ray = makeRay(geom_, si, azimuthFor(si, ra, s.zone), axis);
   float rangeM = ((float)s.rangeMm + geom_.rangeBiasMm[si]) * 0.001f;
   if (rangeM < 0.f) rangeM = 0.f;
   Vec3 p = pointAlongRay(ray, rangeM);

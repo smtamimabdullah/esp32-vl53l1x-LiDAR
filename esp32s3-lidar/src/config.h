@@ -38,6 +38,7 @@ constexpr uint32_t kTofTimingBudgetUs = 33000;  // [ASSUMED] 33 ms = minimum for
 constexpr uint32_t kTofPeriodMs = 36;           //           REAL inter-measurement period (ms). Firmware raises it to budget + kTofPeriodMarginMs if lower
 constexpr uint32_t kTofPeriodMarginMs = 3;      // [ASSUMED] the sensor needs about this much more than the budget per cycle (VHV / readout); with less, every 2nd cycle is skipped (the 33/62 ms pattern)
 constexpr float    kTofImpScale = 1.075f;       // ST ULD writes IMP = ms * 1.075 * osc_calibrate_val; the Pololu driver omits the 1.075, so the sensor ran 7.5 % too fast (33 ms -> 30.7 ms, shorter than the budget)
+constexpr float    kTofZoneDegPerColumn = 27.0f / 16.0f;  // [ASSUMED] azimuth shift per SPAD column between two ROI zones (16 columns = 27 deg). SPAD numbering [ASSUMED]: +8 per column in 128..255
 constexpr float    kTofFovDeg = 19.5f;          // [ASSUMED] FoV of the 8x8 ROI below (ST: 16x16 = 27 deg, about 1 deg per SPAD row down to 4x4 = 15 deg)
 constexpr uint8_t  kTofRoiSize = 8;             // SPAD ROI width = height (16 = full 27 deg, min 4)
 constexpr uint8_t  kTofRoiCenter = 199;         // optical centre SPAD of the array

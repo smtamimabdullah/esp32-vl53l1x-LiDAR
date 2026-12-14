@@ -159,13 +159,21 @@ void App::pumpTof(int64_t now) {
   while (guard-- > 0 && rt::tofRing().pop(s)) {
     if (rawlog_) {  // every reading, valid or not: t_ready_us, t_mid_us, sensor, range mm, status, signal, ambient, valid
       char b[128];
-      const int n = snprintf(b, sizeof(b), "@T,%lld,%lld,%u,%u,%u,%.3f,%.3f,%d\n", (long long)s.tReadyUs, (long long)s.tMidUs,
+      const int n = snprintf(b, sizeof(b), "@T,%lld,%lld,%u,%u,%u,%.3f,%.3f,%d,%u\n", (long long)s.tReadyUs, (long long)s.tMidUs,
                              (unsigned)s.sensor, (unsigned)s.rangeMm, (unsigned)s.status, (double)s.signalMcps,
-                             (double)s.ambientMcps, s.valid ? 1 : 0);
+                             (double)s.ambientMcps, s.valid ? 1 : 0, (unsigned)s.zone);
       if (n > 0 && canPrint((size_t)n)) io::tx::write((const uint8_t*)b, (size_t)n);
     }
     if (!settling(now)) engine_.onSample(s);  // the first seconds after the motor starts are not used for the cloud (rotor still accelerating)
   }
+}
+
+// [ASSUMED] horizontal FoV for a ROI width: piecewise linear through ST's 16 = 27 deg, 8 = 19.5 deg (config.h) and 4 = 15 deg.
+static float fovForRoi(uint8_t w) {
+  if (w >= 16) return 27.f;
+  if (w >= 8) return 19.5f + (27.f - 19.5f) * (float)(w - 8) / 8.f;
+  if (w >= 4) return 15.f + (19.5f - 15.f) * (float)(w - 4) / 4.f;
+  return 15.f;
 }
 
 bool App::settling(int64_t now) const { return manualDuty_ ? now < manualSettleUntilUs_ : motor_.settling(); }
@@ -422,7 +430,7 @@ void App::execute(const Command& c, int64_t now) {
     case T::Stream: stream_.setEnabled(c.flag); say("live stream %s", c.flag ? "on" : "off"); break;
     case T::TofCfg: {
       if (engine_.state() == ScanEngine::State::Scanning) { say("tofcfg refused: stop the scan/sweep first"); break; }
-      drivers::TofConfig tc;
+      drivers::TofConfig tc = tof_.config();  // keeps the ROI / zone settings
       tc.mode = (uint8_t)(c.values[0] + 0.5f);
       tc.budgetUs = (uint32_t)(c.values[1] * 1000.f + 0.5f);
       tc.periodMs = (uint32_t)(c.values[2] + 0.5f);
@@ -434,6 +442,37 @@ void App::execute(const Command& c, int64_t now) {
             (unsigned long)(tc.budgetUs / 1000), (unsigned long)realPeriod, realPeriod != tc.periodMs ? " (raised: period must exceed the budget by 3 ms)" : "");
       } else {
         say("tofcfg refused: %s", why ? why : "?");
+      }
+      break;
+    }
+    case T::Roi:
+    case T::Zones: {
+      if (engine_.state() == ScanEngine::State::Scanning) { say("roi/zones refused: stop the scan/sweep first"); break; }
+      drivers::TofConfig tc = tof_.config();
+      float split = zoneSplitDeg_;
+      if (c.type == T::Roi) {
+        tc.roiW = (uint8_t)(c.values[0] + 0.5f);
+        tc.roiH = (uint8_t)(c.values[1] + 0.5f);
+        tc.roiCentre = (uint8_t)(c.values[2] + 0.5f);
+        if (tc.zoneB >= 0) { tc.zoneB = -1; split = 0.f; say("zones switched off (the ROI changed)"); }
+      } else if (c.flag) {
+        tc.zoneB = -1;
+        split = 0.f;
+      } else {
+        tc.zoneB = (int16_t)(c.values[0] + 0.5f);
+        // [ASSUMED] SPAD numbering steps 8 per column, so the column distance is (B - A) / 8; the sign may need flipping on your board
+        split = c.values[2] > 0.5f ? c.values[1] : ((float)tc.zoneB - (float)tc.roiCentre) / 8.f * cfg::kTofZoneDegPerColumn;
+      }
+      const char* why = nullptr;
+      if (tof_.configure(tc, &why)) {
+        zoneSplitDeg_ = split;
+        engine_.setZoneSplitDeg(split);
+        engine_.setFovDeg(fovForRoi(tc.roiW));
+        say("roi %ux%u centre %u fov %.1f deg%s", (unsigned)tc.roiW, (unsigned)tc.roiH, (unsigned)tc.roiCentre, (double)engine_.params().fovDeg,
+            tc.zoneB >= 0 ? "" : ", one zone");
+        if (tc.zoneB >= 0) say("zones A=%u B=%d split %.2f deg (EXPERIMENTAL: expect a lower rate)", (unsigned)tc.roiCentre, (int)tc.zoneB, (double)split);
+      } else {
+        say("roi/zones refused: %s", why ? why : "?");
       }
       break;
     }
@@ -602,10 +641,11 @@ void App::emitCalibLine() {
   const drivers::TofConfig& tc = tof_.config();
   int n = snprintf(b, sizeof(b),
                    "@C,{\"frame\":\"X forward, Y left, Z up (vehicle)\",\"pulses_per_rev\":%d,\"rot_dir\":%d,\"reed_az_deg\":%.2f,"
-                   "\"rotor_axis_m\":[%.4f,%.4f,%.4f],\"fov_deg\":%.1f,\"tof\":{\"mode\":%u,\"budget_ms\":%lu,\"period_ms\":%lu,\"i2c_hz\":%lu},"
+                   "\"rotor_axis_m\":[%.4f,%.4f,%.4f],\"fov_deg\":%.1f,\"tof\":{\"roi_w\":%u,\"roi_h\":%u,\"roi_centre\":%u,\"zone_b\":%d,\"zone_split_deg\":%.2f,\"mode\":%u,\"budget_ms\":%lu,\"period_ms\":%lu,\"i2c_hz\":%lu},"
                    "\"sensors\":[",
                    cfg::kPulsesPerRev, cfg::kRotationDir, (double)cfg::kReedAzimuthDeg, (double)cfg::kRotorAxisXM, (double)cfg::kRotorAxisYM,
-                   (double)cfg::kRotorAxisZM, (double)cfg::kTofFovDeg, (unsigned)tc.mode, (unsigned long)(tc.budgetUs / 1000),
+                   (double)cfg::kRotorAxisZM, (double)engine_.params().fovDeg, (unsigned)tc.roiW, (unsigned)tc.roiH, (unsigned)tc.roiCentre, (int)tc.zoneB,
+                   (double)zoneSplitDeg_, (unsigned)tc.mode, (unsigned long)(tc.budgetUs / 1000),
                    (unsigned long)tc.periodMs, (unsigned long)cfg::kI2cClockHz);
   for (int i = 0; i < cfg::kNumSensors && n > 0 && (size_t)n < sizeof(b); ++i)
     n += snprintf(b + n, sizeof(b) - (size_t)n, "%s{\"addr\":%u,\"mount_az_deg\":%.2f,\"mount_el_deg\":%.2f,\"radial_m\":%.4f,\"z_m\":%.4f,\"range_bias_mm\":%.1f}",

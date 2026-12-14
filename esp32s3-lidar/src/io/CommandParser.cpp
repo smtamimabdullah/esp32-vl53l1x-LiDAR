@@ -1,3 +1,4 @@
+#include <math.h>
 #include "io/CommandParser.h"
 
 #include <ctype.h>
@@ -180,6 +181,34 @@ bool parseCommand(const char* line, Command& c) {
     c.nValues = 3;
     return true;
   }
+  if (eq(cmd, "roi")) {  // roi <size> | roi <w> <h> [centre]   (4..16, centre SPAD 0..255, default 199)
+    c.type = Command::Type::Roi;
+    float v[3] = {8.f, 8.f, 199.f};
+    if (n == 2) {
+      if (!parseFloat(tok[1], v[0])) return fail(c, "usage: roi <size 4..16> | roi <w> <h> [centre 0..255]");
+      v[1] = v[0];
+    } else if (n >= 3) {
+      if (!parseFloat(tok[1], v[0]) || !parseFloat(tok[2], v[1]) || (n >= 4 && !parseFloat(tok[3], v[2])))
+        return fail(c, "usage: roi <size 4..16> | roi <w> <h> [centre 0..255]");
+    } else return fail(c, "usage: roi <size 4..16> | roi <w> <h> [centre 0..255]");
+    if (v[0] < 4.f || v[0] > 16.f || v[1] < 4.f || v[1] > 16.f || v[2] < 0.f || v[2] > 255.f) return fail(c, "roi: size 4..16, centre 0..255");
+    for (int k = 0; k < 3; ++k) c.values[k] = v[k];
+    c.nValues = 3;
+    return true;
+  }
+  if (eq(cmd, "zones")) {  // zones off | zones <centreB 0..255> [split_deg]  (zone A = the roi centre)
+    c.type = Command::Type::Zones;
+    if (n >= 2 && eq(tok[1], "off")) { c.flag = true; return true; }
+    if (n < 2 || !parseFloat(tok[1], c.values[0]) || c.values[0] < 0.f || c.values[0] > 255.f) return fail(c, "usage: zones off | zones <centreB 0..255> [split_deg]");
+    c.values[1] = 0.f;
+    c.values[2] = 0.f;  // 1 = split given
+    if (n >= 3) {
+      if (!parseFloat(tok[2], c.values[1]) || fabsf(c.values[1]) > 40.f) return fail(c, "zones: split_deg must be within +-40");
+      c.values[2] = 1.f;
+    }
+    c.nValues = 3;
+    return true;
+  }
   if (eq(cmd, "filter")) {
     c.type = Command::Type::Filter;
     if (n < 4 || !parseFloat(tok[1], c.values[0]) || !parseFloat(tok[2], c.values[1]) ||
@@ -229,6 +258,8 @@ const char* helpText() {
       "  flip                        rotate the whole cloud by 180 deg (resolves the magnet ambiguity)\n"
       "  stream on|off               live @P/@S lines on USB for tools/lidar_live.html\n"
       "  tofcfg <short|medium|long> <budget_ms> [period_ms]   ranging mode/timing of both sensors (min 20 ms short, 33 ms others)\n"
+      "  roi <size> | roi <w> <h> [centre]   SPAD ROI of both sensors (4..16, centre 0..255, 199 = optical centre)\n"
+      "  zones off | zones <centreB> [split_deg]   EXPERIMENTAL: alternate ROI centre A (roi centre) / B every reading\n"
       "  filter <min_mm> <max_mm> <min_signal_mcps>            validity limits for points\n"
       "  sweep on|off                continuous elevation sweep (live 3D, needs rotor lock)\n"
       "  settle <ms>                 servo settling time before measurements are accepted\n"

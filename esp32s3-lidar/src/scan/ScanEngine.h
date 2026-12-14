@@ -47,7 +47,9 @@ class ScanEngine {
   const float* steps() const { return steps_; }
   void setDwellPulses(uint32_t pulses) { p_.dwellPulses = pulses < 2 ? 2 : pulses; }  // half turns per step
   uint32_t dwellPulses() const { return p_.dwellPulses; }
-  void setBudgetUs(float us) { p_.budgetUs = us; }  // keep in step with the ToF timing budget
+  void setBudgetUs(float us) { p_.budgetUs = us; }
+  void setFovDeg(float deg) { p_.fovDeg = deg; }              // follows the ROI size
+  void setZoneSplitDeg(float deg) { zoneSplitDeg_ = deg; }    // azimuth distance between ROI zone A and B (0 = one zone)  // keep in step with the ToF timing budget
   void setLimits(uint16_t minMm, uint16_t maxMm, float minSignalMcps) {
     p_.minRangeMm = minMm;
     p_.maxRangeMm = maxMm;
@@ -87,7 +89,7 @@ class ScanEngine {
   const ScanStats& stats() const { return stats_; }
 
  private:
-  float azimuthFor(int sensor, const RotorAngle& ra) const;
+  float azimuthFor(int sensor, const RotorAngle& ra, int zone = 0) const;
   void abort(const char* why, int64_t now);
 
   const RotorTracker& tracker_;
@@ -95,6 +97,7 @@ class ScanEngine {
   PointCloud& cloud_;
   GeometryParams geom_;
   ScanParams p_;
+  float zoneSplitDeg_ = 0.f;
   IPointSink* sinks_[2] = {nullptr, nullptr};
   float steps_[kMaxSteps] = {};
   size_t nSteps_ = 0;

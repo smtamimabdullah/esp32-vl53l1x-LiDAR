@@ -760,6 +760,17 @@ static void testResearchCommands() {
   CHECK(lidar::parseCommand("rawlog off", c) && c.type == lidar::Command::Type::Rawlog && !c.flag, "rawlog off");
   CHECK(lidar::parseCommand("rawlog", c) && c.type == lidar::Command::Type::Error, "rawlog needs an argument");
   CHECK(lidar::parseCommand("calib", c) && c.type == lidar::Command::Type::Calib, "calib");
+  // ROI and zones
+  CHECK(lidar::parseCommand("roi 6", c) && c.type == lidar::Command::Type::Roi && c.values[0] == 6 && c.values[1] == 6 && c.values[2] == 199, "roi square");
+  CHECK(lidar::parseCommand("roi 4 16 167", c) && c.type == lidar::Command::Type::Roi && c.values[0] == 4 && c.values[1] == 16 && c.values[2] == 167, "roi w h centre");
+  CHECK(lidar::parseCommand("roi 3", c) && c.type == lidar::Command::Type::Error, "roi below 4 refused");
+  CHECK(lidar::parseCommand("roi 8 17", c) && c.type == lidar::Command::Type::Error, "roi above 16 refused");
+  CHECK(lidar::parseCommand("roi", c) && c.type == lidar::Command::Type::Error, "roi needs arguments");
+  CHECK(lidar::parseCommand("zones 231", c) && c.type == lidar::Command::Type::Zones && !c.flag && c.values[0] == 231 && c.values[2] == 0.f, "zones auto split");
+  CHECK(lidar::parseCommand("zones 231 -3.4", c) && c.type == lidar::Command::Type::Zones && c.values[2] == 1.f && fabsf(c.values[1] + 3.4f) < 1e-4f, "zones explicit split");
+  CHECK(lidar::parseCommand("zones off", c) && c.type == lidar::Command::Type::Zones && c.flag, "zones off");
+  CHECK(lidar::parseCommand("zones 300", c) && c.type == lidar::Command::Type::Error, "zones centre above 255 refused");
+  CHECK(lidar::parseCommand("zones 231 90", c) && c.type == lidar::Command::Type::Error, "zones split above 40 deg refused");
 }
 
 int main() {

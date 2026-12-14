@@ -17,6 +17,7 @@ struct TofSample {
   float signalMcps = 0.f; // peak signal rate (Mcps)
   float ambientMcps = 0.f;
   uint8_t sensor = 0;     // 0 = A, 1 = B
+  uint8_t zone = 0;       // 0 = ROI zone A (default), 1 = zone B (only when two-zone alternation is on)
   bool valid = false;     // status == RangeValid
 };
 

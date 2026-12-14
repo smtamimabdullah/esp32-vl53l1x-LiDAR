@@ -306,3 +306,12 @@ With the stream on and the IMU online the firmware sends `@Q,t,qw,qx,qy,qz` ever
 **Dashboard.** Target RPM field, Hold / Release button, target-error row, SETTLE countdown. Period box follows "= budget + 3 ms". The Fast / Balanced / Reach buttons now work (they had no click handler): Short 20 ms max 1300 mm, Medium 33 ms max 2900 mm, Long 50 ms max 3500 mm. Research files use `pulse_slot` and `pulse_interval_*` and drop corrupt serial lines (`rejected_corrupt_lines`).
 
 Tested on the host only (simulated motor, scan geometry, GUI demo); nothing has run on the real board.
+
+## 19. SPAD ROI and two-zone mode (VL53L1X)
+
+The VL53L1X has ONE histogram for the whole ROI, so it always returns one distance per measurement. What you can change:
+- `roi <size>` or `roi <w> <h> [centre]` (4..16, centre SPAD 0..255, default 8 8 199): a smaller ROI narrows the beam, so a reading blurs less while the rotor turns, at the price of less signal. The horizontal FoV used for the cones and `az_span` is interpolated from 16 = 27 deg, 8 = 19.5 deg, 4 = 15 deg (**assumed**, check ST's datasheet). Which of w / h points along the rotation depends on how the module is mounted: try `roi 4 16` and `roi 16 4`, see which one makes a thin object narrower.
+- `zones <centreB> [split_deg]` (**experimental**, `zones off` to stop): the sensor alternates ROI centre A (the `roi` centre) and B every reading (stop, set ROI, start). Zone A is placed `-split/2` and B `+split/2` in azimuth. Default split = (B - A) / 8 columns x 27/16 deg (**assumed** SPAD numbering, +8 per column in 128..255; e.g. `zones 231` = 4 columns right of 199, about 6.8 deg). If the two zones look swapped, give a negative split. Because of the stop / start, expect a LOWER rate than the normal continuous mode; check the `@T` rate with `rawlog on` (the `zone` column of `tof_measurements.csv`).
+- Points per second per sensor do not increase on the VL53L1X; zones only interleave two azimuths.
+- `roi` / `zones` are refused while a scan runs; the dashboard Default button restores 8 x 8 at 199 and one zone.
+- Not tested on the board. Host tests cover the commands only.

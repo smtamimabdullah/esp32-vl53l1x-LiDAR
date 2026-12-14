@@ -226,6 +226,12 @@
         <span class="lbl">Valid range mm</span><span class="lbl"><input type="number" id="flMin" value="40" min="0" max="3999" style="width:70px"> to <input type="number" id="flMax" value="3600" min="1" max="4000" style="width:70px"></span>
         <span class="lbl">Min signal Mcps</span><span class="lbl" style="display:flex;gap:6px;align-items:center"><input type="range" id="flSigS" min="0" max="20" step="0.1" value="0" style="flex:1"><input type="number" id="flSig" value="0" min="0" max="20" step="0.1" style="width:64px"></span>
       </div>
+      <div class="grid2" style="margin-top:6px">
+        <span class="lbl">SPAD ROI w x h</span><span class="lbl"><input type="number" id="roiW" value="8" min="4" max="16" style="width:56px"> x <input type="number" id="roiH" value="8" min="4" max="16" style="width:56px"> centre <input type="number" id="roiC" value="199" min="0" max="255" style="width:64px"></span>
+        <span class="lbl">Zone B centre / split deg</span><span class="lbl"><input type="number" id="zoneB" value="231" min="0" max="255" style="width:64px"> <input type="number" id="zoneSplit" value="" placeholder="auto" step="0.1" style="width:64px"></span>
+      </div>
+      <div class="btns"><button class="small" id="btnRoi" title="roi w h centre">Apply ROI</button><button class="small" id="btnZones" title="EXPERIMENTAL: alternate ROI centre A / B every reading (stop-ROI-start): lower rate">Zones on</button><button class="small" id="btnZonesOff">Zones off</button></div>
+      <div class="note">A smaller ROI narrows the beam (less rotation blur, less signal). Which way width points depends on how the module is mounted: try 4 x 16 then 16 x 4 and see which one makes a thin object narrower. Zones: two ROI positions alternate every reading, so each sensor covers two azimuths; the rate drops (EXPERIMENTAL, SPAD numbering assumed).</div>
       <div class="btns"><button id="btnTof" class="primary">Apply ToF</button><button id="btnFilter">Apply range filter</button>
         <button class="small primary" id="btnDefault" title="Long, 33/36 ms, 60-3500 mm, 1.5 Mcps, Room frame, 12 s, 4 m, height, Both">Default</button><button class="small" data-preset="short,20,1300" title="Short, 20/23 ms, max range 1300 mm: most points per second">Fast</button><button class="small" data-preset="medium,33,2900" title="Medium, 33/36 ms, max range 2900 mm">Balanced</button><button class="small" data-preset="long,50,3500" title="Long, 50/53 ms, max range 3500 mm">Reach</button></div>
       <div class="note">Rate per sensor is about 1000 / period. Minimum budget 20 ms (short) or 33 ms (medium/long); the period must be at least the budget. Min start distance and Valid range are the same filter (cm / mm) and also hide nearer points in the Live and Capture views. <span id="tfActive" class="mono"></span></div>
@@ -282,7 +288,7 @@ const MAX_PTS = 20000, MAX_CAP = 60000;
 const S = {
   pts: [], last: [null, null], view: "top", yaw: -0.7, pitch: 0.6, zoom: 1,
   port: null, writer: null, demo: false, cap: null, rate: 0, rateN: 0, rateT: performance.now(), connected: false,
-  st: null, hist: [], rows: [], scanPts: [], scanning: false, capLast: 0, hasSc: false, firstStatus: true, mx: null, lastUserRpm: -1e9, lastUserTgt: -1e9, closedLoop: false, settleT0: 0,
+  st: null, hist: [], rows: [], scanPts: [], scanning: false, capLast: 0, hasSc: false, firstStatus: true, fov: 19.5, mx: null, lastUserRpm: -1e9, lastUserTgt: -1e9, closedLoop: false, settleT0: 0,
   minStartMm: 40, nearDrop: 0, capFullWarned: false, motorOn: false, lastPwm: 120,
 };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -297,7 +303,7 @@ function log(t) {
   if (el.textContent.length > 20000) el.textContent = el.textContent.slice(-12000);
   if (atEnd) el.scrollTop = el.scrollHeight;
 }
-const CTRL = ["btnImuCal", "btnImuZero", "frameSel", "btnMotorToggle", "rpmSlider", "pwmNum", "tgtRpm", "btnHold", "btnFlip", "btnExport", "btnSend", "btnTof", "btnFilter", "rsStart", "rsCalib"];
+const CTRL = ["btnImuCal", "btnImuZero", "frameSel", "btnMotorToggle", "rpmSlider", "pwmNum", "tgtRpm", "btnHold", "roiW", "roiH", "roiC", "zoneB", "zoneSplit", "btnRoi", "btnZones", "btnZonesOff", "btnFlip", "btnExport", "btnSend", "btnTof", "btnFilter", "rsStart", "rsCalib"];
 function setConn(on, text) {
   S.connected = on;
   if (!on && typeof Research !== "undefined" && Research.rec) Research.stop(true);
@@ -622,6 +628,15 @@ const Sim = {
       else if (b < MIN_BUDGET[v[0]]) this.say("tofcfg refused: budget below the documented minimum (20 ms short, 33 ms medium/long)");
       else if (p < b) this.say("tofcfg refused: period must be >= budget");
       else { this.mode = m; this.budget = b; this.period = p; this.say("tofcfg ok: mode=" + v[0] + " budget=" + b + " ms period=" + p + " ms"); }
+    }
+    else if (c === "roi") {
+      const w = +v[0], h = v.length > 1 ? +v[1] : +v[0], ce = v.length > 2 ? +v[2] : 199;
+      if (!(w >= 4 && w <= 16 && h >= 4 && h <= 16)) this.say("error: roi: size 4..16, centre 0..255");
+      else { this.roi = [w, h, ce]; this.zones = null; this.say("roi " + w + "x" + h + " centre " + ce + " fov " + fovForRoi(w).toFixed(1) + " deg, one zone"); }
+    }
+    else if (c === "zones") {
+      if (v[0] === "off") { this.zones = null; this.say("roi " + (this.roi || [8, 8, 199]).join("x").replace(/x(\d+)$/, " centre $1") + ", one zone"); }
+      else { this.zones = +v[0]; this.say("zones A=" + (this.roi ? this.roi[2] : 199) + " B=" + this.zones + " split " + (v[1] !== undefined ? v[1] : "auto") + " deg (EXPERIMENTAL: expect a lower rate)"); }
     }
     else if (c === "frame") {
       if (this.scan === "scan") this.say("frame refused: stop the scan first");
@@ -1028,7 +1043,7 @@ function draw() {
     const c = COLORS[s], o = proj(0, 0, 0.1, v, sc), q = proj(p.x, p.y, p.z, v, sc);
     ctx.strokeStyle = "rgba(" + c.join(",") + ",0.9)"; ctx.beginPath(); ctx.moveTo(o[0], o[1]); ctx.lineTo(q[0], q[1]); ctx.stroke();
     if ($("showFov").checked && S.view === "top") {
-      const r = Math.hypot(p.x, p.y), az = Math.atan2(p.y, p.x), half = 9.75 * Math.PI / 180;
+      const r = Math.hypot(p.x, p.y), az = Math.atan2(p.y, p.x), half = (S.fov || 19.5) / 2 * Math.PI / 180;
       const a1 = proj(r * Math.cos(az - half), r * Math.sin(az - half), 0, v, sc), a2 = proj(r * Math.cos(az + half), r * Math.sin(az + half), 0, v, sc);
       ctx.fillStyle = "rgba(" + c.join(",") + ",0.13)"; ctx.beginPath(); ctx.moveTo(o[0], o[1]); ctx.lineTo(a1[0], a1[1]); ctx.lineTo(a2[0], a2[1]); ctx.closePath(); ctx.fill();
     }
@@ -1079,6 +1094,18 @@ $("rpmSlider").addEventListener("input", () => setPwm($("rpmSlider").value, fals
 $("rpmSlider").addEventListener("change", () => setPwm($("rpmSlider").value, true));
 $("pwmNum").addEventListener("input", () => setPwm($("pwmNum").value, false));
 $("pwmNum").addEventListener("change", () => setPwm($("pwmNum").value, true));
+function fovForRoi(w) { return w >= 16 ? 27 : w >= 8 ? 19.5 + 7.5 * (w - 8) / 8 : w >= 4 ? 15 + 4.5 * (w - 4) / 4 : 15; }   // [ASSUMED] same as the firmware
+$("btnRoi").addEventListener("click", () => {
+  const w = Math.round(+$("roiW").value), h = Math.round(+$("roiH").value), c = Math.round(+$("roiC").value);
+  if (!(w >= 4 && w <= 16 && h >= 4 && h <= 16 && c >= 0 && c <= 255)) return flash("ROI width and height 4..16, centre 0..255");
+  S.fov = fovForRoi(w); send("roi " + w + " " + h + " " + c);
+});
+$("btnZones").addEventListener("click", () => {
+  const b = Math.round(+$("zoneB").value), sp = $("zoneSplit").value;
+  if (!(b >= 0 && b <= 255)) return flash("zone B centre 0..255");
+  send("zones " + b + (sp !== "" ? " " + (+sp) : ""));
+});
+$("btnZonesOff").addEventListener("click", () => send("zones off"));
 $("tgtRpm").addEventListener("change", () => {
   const v = Math.max(20, Math.min(350, Math.round(+$("tgtRpm").value || 100)));
   $("tgtRpm").value = v; S.lastUserTgt = performance.now(); send("rpm " + v);
@@ -1093,14 +1120,14 @@ $("btnMotorToggle").addEventListener("click", () => {   // single Motor ON / OFF
   setPwm(+$("rpmSlider").value > 0 ? $("rpmSlider").value : S.lastPwm, true);
 });
 function applyDefaults(send_) {   // one-click Default: ToF + filter + viewport; also run once at page load (without sending)
-  $("tfMode").value = "long"; $("tfBudget").value = 33; $("tfSame").checked = true; syncPeriod();
+  $("tfMode").value = "long"; $("tfBudget").value = 33; $("tfSame").checked = true; syncPeriod(); $("roiW").value = 8; $("roiH").value = 8; $("roiC").value = 199; S.fov = 19.5;
   $("flMin").value = 60; $("flMax").value = 3500; $("flSig").value = 1.5; $("flSigS").value = 1.5; syncMinStart("mm");
   const setv = (id, v, ev) => { $(id).value = v; $(id).dispatchEvent(new Event(ev || "input")); };
   $("frameSel").value = "room";
   setv("persist", 12); setv("maxr", 4); setv("colorMode", "height", "change"); setv("dataMode", "both", "change");
   if (send_ && S.connected) {
     send("frame room");
-    $("btnTof").click(); $("btnFilter").click();
+    send("roi 8 8 199"); $("btnTof").click(); $("btnFilter").click();
     flash("Default applied: Long 33/33 ms, 60-3500 mm, 1.5 Mcps, Room frame");
   }
 }
@@ -1198,13 +1225,13 @@ const Research = {
     this.ui();
   },
   clear() { this.stop(); this.tof = []; this.imu = []; this.rot = []; this.capped = {}; this.bad = 0; this.ag = this.newAgg(); this.off = { n: 0, min: Infinity, max: -Infinity, sum: 0 }; this.t0 = 0; this.t1 = 0; this.refresh(); },
-  onT(line) {   // @T,t_ready_us,t_mid_us,sensor,range_mm,status,signal,ambient,valid
+  onT(line) {   // @T,t_ready_us,t_mid_us,sensor,range_mm,status,signal,ambient,valid,zone
     if (!this.rec) return;
     const f = line.split(","); if (f.length < 9) return;
-    const h = this.hostMs(), tr = +f[1], s = +f[3] & 1, st = +f[5], valid = +f[8], rng = +f[4];
+    const h = this.hostMs(), tr = +f[1], s = +f[3] & 1, st = +f[5], valid = +f[8], rng = +f[4], zone = f.length > 9 ? +f[9] : 0;
     // a USB byte drop can splice two lines together: reject anything physically impossible instead of recording it
-    if (f.length !== 9 || !(+f[3] === 0 || +f[3] === 1) || !(rng >= 0 && rng <= 65535) || !(st >= 0 && st <= 255) || !(+f[6] >= 0 && +f[6] < 1000) || !(+f[7] >= 0 && +f[7] < 1000) || !(valid === 0 || valid === 1) || !isFinite(tr)) { this.bad++; return; }
-    if (!this.push(this.tof, [h, tr, +f[2], s, rng, st, +f[6], +f[7], valid], "tof")) return;
+    if ((f.length !== 9 && f.length !== 10) || !(zone === 0 || zone === 1) || !(+f[3] === 0 || +f[3] === 1) || !(rng >= 0 && rng <= 65535) || !(st >= 0 && st <= 255) || !(+f[6] >= 0 && +f[6] < 1000) || !(+f[7] >= 0 && +f[7] < 1000) || !(valid === 0 || valid === 1) || !isFinite(tr)) { this.bad++; return; }
+    if (!this.push(this.tof, [h, tr, +f[2], s, rng, st, +f[6], +f[7], valid, zone], "tof")) return;
     this.clock(h, tr);
     const a = this.ag.tof[s]; a.n++; if (valid) { a.valid++; this.add(a.rng, rng); }
     a.st[st] = (a.st[st] || 0) + 1; this.add(a.sig, +f[6]); this.add(a.amb, +f[7]);
@@ -1299,8 +1326,8 @@ const Research = {
   files() {
     const ex = { id: $("exId").value || "exp-" + stamp(), operator: $("exOp").value, environment: $("exEnv").value, target: $("exTarget").value, surface_lighting: $("exSurf").value, notes: $("exNotes").value };
     const o = this.offset(), st = S.st, m = this.metrics(), now = this.hostMs();
-    const tof = this.csv(["t_host_ms", "t_ready_us", "t_mid_us", "sensor", "range_mm", "status", "status_name", "signal_mcps", "ambient_mcps", "valid"],
-      this.tof.map(r => [r[0].toFixed(1), r[1], r[2], "AB"[r[3]], r[4], r[5], RS[r[5]] || r[5], r[6], r[7], r[8]]));
+    const tof = this.csv(["t_host_ms", "t_ready_us", "t_mid_us", "sensor", "range_mm", "status", "status_name", "signal_mcps", "ambient_mcps", "valid", "zone"],
+      this.tof.map(r => [r[0].toFixed(1), r[1], r[2], "AB"[r[3]], r[4], r[5], RS[r[5]] || r[5], r[6], r[7], r[8], "AB"[r[9] || 0]]));
     const imu = this.csv(["t_host_ms", "t_us", "ax_g", "ay_g", "az_g", "gx_dps", "gy_dps", "gz_dps", "temp_c", "qw", "qx", "qy", "qz", "roll_deg", "pitch_deg", "yaw_deg"],
       this.imu.map(r => [r[0].toFixed(1), r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], r[12], r[13].toFixed(2), r[14].toFixed(2), r[15].toFixed(2)]));
     const rot = this.csv(["kind", "t_host_ms", "t_us", "accepted", "rejected", "rpm_inst", "rpm_filt", "locked", "pulse_slot", "heading_flip", "duty_pct", "pulses_total", "revs_total", "motor_state"],
