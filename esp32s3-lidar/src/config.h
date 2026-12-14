@@ -56,7 +56,7 @@ constexpr bool     kStoreInvalidPoints = false; // true: keep invalid readings i
 // ---- Reed switch / rotor timing ---------------------------------------------------
 constexpr bool     kReedFallingEdge = true;     // INPUT_PULLUP, switch closes to GND -> FALLING edge
 constexpr uint32_t kReedBlankUs = 1500;         // after EVERY edge the GPIO interrupt is masked for this long (re-enabled by the IO task, <= 1 ms later): bounce bursts no longer fire ISRs at all
-constexpr uint32_t kReedDebounceUs = 50000;     // hard ISR debounce. ONE magnet: 350 RPM = 171 ms between pulses, so up to ~80 ms is safe; 50 ms swallows reed chatter / motor EMI bursts (was 3 ms: 14000 edges for 630 pulses)
+constexpr uint32_t kReedDebounceUs = 100000;    // hard ISR debounce. ONE magnet: 350 RPM = 171 ms between pulses, so up to ~100 ms is safe; 100 ms swallows the 2nd edge that arrives 50-70 ms after the real pulse (measured Dec 2026), and also swallows reed chatter / motor EMI bursts (was 3 ms: 14000 edges for 630 pulses)
 constexpr int      kPulsesPerRev = 1;           // [CONFIRMED by owner] ONE magnet -> one reed pulse per revolution: the heading is now unambiguous (2 = old two-magnet setup, phase only modulo 180 deg)
 constexpr float    kReedMinIntervalFrac = 0.5f; // after lock: reject pulses closer than 50 % of expected interval
 constexpr float    kReedMissedTolerance = 0.3f; // gap ~ integer multiple (+-0.3) of expected -> missed pulse(s) re-inserted

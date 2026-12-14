@@ -294,7 +294,7 @@ With the stream on and the IMU online the firmware sends `@Q,t,qw,qx,qy,qz` ever
 
 ## 18. One magnet, speed hold, 3 s settle, ToF period fix
 
-**One magnet.** `cfg::kPulsesPerRev = 1`: one reed pulse per revolution, so the azimuth is unique (no 180 deg ghost, `flip` has no effect). Set it to 2 only for the old two-magnet rotor. Reed debounce is now 50 ms, lock after 3 pulses, min/max pulse interval 100 ms / 6 s.
+**One magnet.** `cfg::kPulsesPerRev = 1`: one reed pulse per revolution, so the azimuth is unique (no 180 deg ghost, `flip` has no effect). Set it to 2 only for the old two-magnet rotor. Reed debounce is now 100 ms (the reed gave a second edge 50 to 70 ms after every real pulse), lock after 3 pulses, min/max pulse interval 100 ms / 6 s.
 
 **ToF 33 / 62 ms alternation (cause found by reading the driver, not yet confirmed on the board).** The Pololu `startContinuous(ms)` writes `ms * osc_calibrate_val`; ST's reference writes `ms * 1.075 * osc_calibrate_val`. The sensor therefore ran 7.5 % too fast (33 ms asked, 30.7 ms real, matching the measured 30 to 31 ms) which is shorter than the 33 ms budget, so it skipped every second cycle. Fix: `TofArray::impArg()` multiplies by `kTofImpScale = 1.075`, and the real period is forced to at least budget + `kTofPeriodMarginMs` (3 ms, **assumed**; raise it if `ok` rate still alternates). Defaults: Long 33/36 ms (about 28 Hz per sensor), Short 20/23 ms (about 43 Hz). The `tofcfg` reply says when the period was raised.
 
