@@ -1140,7 +1140,7 @@ navigator.serial && navigator.serial.addEventListener("disconnect", () => { if (
 // All device lines carry the board clock in microseconds (esp_timer, one clock for ToF, reed, IMU), so the files line up on t_us.
 // t_host_ms (browser clock, epoch ms) is stored too, and clock_offset_ms in the metadata maps one clock to the other.
 const Research = {
-  rec: false, t0: 0, t1: 0, CAP: 400000, tof: [], imu: [], rot: [], gt: [], calib: null, capped: {}, off: { n: 0, min: Infinity, max: -Infinity, sum: 0 },
+  rec: false, t0: 0, t1: 0, CAP: 400000, tof: [], imu: [], rot: [], gt: [], calib: null, capped: {}, bad: 0, off: { n: 0, min: Infinity, max: -Infinity, sum: 0 },
   ag: null,
   newAgg() {
     const w = () => ({ n: 0, sum: 0, sq: 0 });
@@ -1170,11 +1170,13 @@ const Research = {
     if (!silent && S.connected) send("rawlog off");
     this.ui();
   },
-  clear() { this.stop(); this.tof = []; this.imu = []; this.rot = []; this.capped = {}; this.ag = this.newAgg(); this.off = { n: 0, min: Infinity, max: -Infinity, sum: 0 }; this.t0 = 0; this.t1 = 0; this.refresh(); },
+  clear() { this.stop(); this.tof = []; this.imu = []; this.rot = []; this.capped = {}; this.bad = 0; this.ag = this.newAgg(); this.off = { n: 0, min: Infinity, max: -Infinity, sum: 0 }; this.t0 = 0; this.t1 = 0; this.refresh(); },
   onT(line) {   // @T,t_ready_us,t_mid_us,sensor,range_mm,status,signal,ambient,valid
     if (!this.rec) return;
     const f = line.split(","); if (f.length < 9) return;
     const h = this.hostMs(), tr = +f[1], s = +f[3] & 1, st = +f[5], valid = +f[8], rng = +f[4];
+    // a USB byte drop can splice two lines together: reject anything physically impossible instead of recording it
+    if (f.length !== 9 || !(+f[3] === 0 || +f[3] === 1) || !(rng >= 0 && rng <= 65535) || !(st >= 0 && st <= 255) || !(+f[6] >= 0 && +f[6] < 1000) || !(+f[7] >= 0 && +f[7] < 1000) || !(valid === 0 || valid === 1) || !isFinite(tr)) { this.bad++; return; }
     if (!this.push(this.tof, [h, tr, +f[2], s, rng, st, +f[6], +f[7], valid], "tof")) return;
     this.clock(h, tr);
     const a = this.ag.tof[s]; a.n++; if (valid) { a.valid++; this.add(a.rng, rng); }
@@ -1186,6 +1188,7 @@ const Research = {
     if (!this.rec) return;
     const f = line.split(","); if (f.length < 9) return;
     const h = this.hostMs(), t = +f[1], acc = +f[2], flip = +f[8];
+    if (f.length !== 9 || !(acc === 0 || acc === 1) || !(+f[3] === 0 || +f[3] === 1) || !(+f[4] >= 0 && +f[4] < 3000) || !(+f[5] >= 0 && +f[5] < 3000) || !(+f[6] === 0 || +f[6] === 1) || !isFinite(t)) { this.bad++; return; }
     if (!this.push(this.rot, [0, h, t, acc, +f[3], +f[4], +f[5], +f[6], +f[7], flip, "", "", "", ""], "rotor")) return;
     this.clock(h, t);
     const a = this.ag.rot; a.n++; a.acc += acc; a.rej += +f[3]; a.lock += +f[6];
@@ -1197,7 +1200,7 @@ const Research = {
   onI(line) {   // @I,t_us,ax,ay,az,gx,gy,gz,temp,qw,qx,qy,qz
     if (!this.rec) return;
     const f = line.split(","); if (f.length < 13) return;
-    const v = f.slice(1).map(Number); if (v.some(x => !isFinite(x))) return;
+    const v = f.slice(1).map(Number); if (f.length !== 13 || v.some(x => !isFinite(x)) || Math.abs(v[1]) > 20 || Math.abs(v[2]) > 20 || Math.abs(v[3]) > 20 || Math.abs(v[4]) > 2100 || Math.abs(v[5]) > 2100 || Math.abs(v[6]) > 2100) { this.bad++; return; }
     const h = this.hostMs(), e = eulerDeg([v[8], v[9], v[10], v[11]]);
     if (!this.push(this.imu, [h, ...v, e[0], e[1], e[2]], "imu")) return;
     this.clock(h, v[0]);
@@ -1212,6 +1215,7 @@ const Research = {
   },
   onStatus(st) {   // 2 Hz motor / rotor state, kept in the same file as the pulses
     if (!this.rec) return;
+    if (!(st.duty >= 0 && st.duty <= 100) || !(st.revs <= st.pulses + 1)) { this.bad++; return; }
     this.push(this.rot, [1, this.hostMs(), Math.round(st.t * 1e6), "", "", "", "", st.lock ? 1 : 0, "", st.flip ? 1 : 0, st.duty, st.pulses, st.revs, st.motor], "rotor");
   },
   ui() {
@@ -1220,7 +1224,7 @@ const Research = {
   },
   /* ---- metrics (section 7) as structured data + text */
   metrics() {
-    const a = this.ag || this.newAgg(), m = { tof: [], rotor: {}, imu: {}, cloud: {}, ground_truth_rows: this.gt.length };
+    const a = this.ag || this.newAgg(), m = { rejected_corrupt_lines: this.bad, tof: [], rotor: {}, imu: {}, cloud: {}, ground_truth_rows: this.gt.length };
     for (let s = 0; s < 2; s++) {
       const t = a.tof[s], span = (t.last - t.first) / 1e6;
       m.tof.push({ sensor: "AB"[s], samples: t.n, valid_pct: t.n ? 100 * t.valid / t.n : NaN, wrap_pct: t.n ? 100 * (t.st[7] || 0) / t.n : NaN,

@@ -27,7 +27,7 @@ void IRAM_ATTR ReedSwitch::onEdge() {
     masked_ = true;
     gpio_intr_disable((gpio_num_t)pin_);
   }
-  if (gpio_ll_get_level(&GPIO, (uint32_t)pin_) != activeLevel_ || t - lastUs_ < debounceUs_) {  // spike (contact not closed) or inside the debounce window
+  if (gpio_ll_get_level(&GPIO, (gpio_num_t)pin_) != activeLevel_ || t - lastUs_ < debounceUs_) {  // spike (contact not closed) or inside the debounce window
     bounce_ = bounce_ + 1;
     return;
   }
