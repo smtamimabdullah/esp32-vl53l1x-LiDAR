@@ -107,7 +107,11 @@ each ToF sample carries its own mid-integration timestamp and the rotor phase is
 | `scan` / `scan stop` | one elevation sweep, points stored in the cloud |
 | `steps -12 0 12` | elevation steps (deg, up to 16) |
 | `dwell <revs>` | revolutions per elevation step |
-| `elev <deg>` | hold a fixed elevation |
+| `elev <deg>` | hold a fixed elevation (stops any sweep) |
+| `sweep on\|off` | continuous elevation sweeps, restarted automatically (live 3D) |
+| `settle <ms>` | servo settle window per elevation step (0..5000) |
+| `tofcfg <short\|medium\|long> <budget_ms> [period_ms]` | ToF distance mode / timing budget / period, both sensors, full FoV kept. Min budget 20 ms (short), 33 ms (medium/long); period >= budget; refused while scanning |
+| `filter <min_mm> <max_mm> <min_signal_mcps>` | validity filter applied before points enter the cloud/stream |
 | `export ply\|csv\|xyz` | dump the last scan |
 | `stream on\|off` | live `@P` (point) and `@S` (status) lines for the GUI, see section 10 |
 | `clear`, `flip`, `uart on\|off`, `i2c`, `tof reinit` | see `help` |
@@ -190,7 +194,23 @@ A single HTML file, no installation. It reads the live stream over USB with the 
 
 It shows: top / side / 3D point view (points fade with age, FoV cones of both sensors), RPM / target / duty / lock / pulses / revolutions,
 both ToF sensors (status, distance, signal, ambient, azimuth/elevation), scan state and point counts, buttons for motor, RPM, scan, flip and export,
-and a console. **Download scan (from board)** saves the exported PLY, **Save live view as PLY** saves whatever is currently buffered (last 6000 points).
+and a console. **Download scan (from board)** saves the exported PLY, **Save live view as PLY** saves whatever is currently buffered (last 20000 points).
 
 Stream format (plain text, also visible in any serial monitor):
 `@P,t_ms,x,y,z,sensor,range_mm,signal,ambient,step,az,el` per valid point (about 60 per second) and one `@S,...` status line every 500 ms.
+
+### 10.1 Controls for tuning (v2)
+
+* **RPM slider** (20..250, sends `rpm N`, follows the board's target when you are not dragging). The N20 is rated 200 RPM unloaded, so the top end may not be reachable under load.
+* **ToF settings:** mode, timing budget, period, valid range, minimum signal. Presets Fast / Balanced / Reach.
+* **Elevation:** hold slider (-45..45), sweep from/to/steps, revolutions per step, servo settle, **Continuous 3D sweep**. A red banner appears in Side/3D view when elevation is not changing.
+* **Metrics tab:** per-sensor sample rate and valid %, points/s, points per revolution, azimuth pitch, max azimuth gap, 5 degree-bin coverage, elevation layers and span, Z span, range sigma (last 100 readings per sensor, meaningful only for a static target), signal and ambient.
+* **Datasheet tab:** "Add to datasheet" stores the current window (2..20 s) with a note; rows persist in the browser and download as CSV.
+* **Auto test tab:** runs every RPM x mode x budget combination (period = budget) at the current fixed elevation, waits for lock, RPM within 4 percent and the new ToF setting, measures N seconds, appends one row each.
+
+### 10.2 Why a scan looks 2D, and what increases density
+
+* Both sensors only see the plane perpendicular to the spin axis. Height only appears when the scan plane is tilted by the servos, so with servos idle (0 deg) the cloud is a flat slice. Use `sweep on` or `elev 20` and check Side view. The firmware commands the angle but cannot measure it.
+* An MPU6050 does not add vertical coverage. It could only measure the tilt (feedback / attitude compensation) and shares the I2C bus (address 0x68, no conflict with 0x30/0x31). It has no magnetometer, so it cannot resolve the 180 degree heading ambiguity either.
+* Azimuth pitch per sensor = 6 x RPM / sample_rate degrees (100 RPM at 30 Hz = 19.8 deg). Denser: lower RPM, shorter budget/period (min 20 ms short, 33 ms medium/long), more revolutions per elevation step, more elevation steps. Each costs scan time or range/accuracy, which is what the Auto test table measures.
+* `kMaxPoints` (4000 stored points per scan) is in `src/config.h`; the live view keeps up to 20000 in the browser independently.

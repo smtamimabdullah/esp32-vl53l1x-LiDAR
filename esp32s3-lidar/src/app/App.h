@@ -64,6 +64,8 @@ class App {
   lidar::CloudExporter exporter_;
 
   // state
+  bool sweepLoop_ = false;          // continuous elevation sweep (live 3D)
+  int64_t lastSweepTryUs_ = 0;
   bool manualDuty_ = false;
   float manualDutyValue_ = 0.f;
   bool monitor_ = true;

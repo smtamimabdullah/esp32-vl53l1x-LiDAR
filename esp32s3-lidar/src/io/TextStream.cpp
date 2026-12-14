@@ -37,6 +37,12 @@ size_t formatStatusLine(const StatusSnapshot& s, char* buf, size_t cap) {
     if (w < 0 || (size_t)w >= cap - n) return 0;
     n += (size_t)w;
   }
+  w = snprintf(buf + n, cap - n, ",%d,%lu,%lu,%lu,%lu,%.2f,%lu,%lu,%d,%.1f,%.1f", s.tofMode,
+               (unsigned long)s.budgetMs, (unsigned long)s.periodMs, (unsigned long)s.dwellRevs,
+               (unsigned long)s.settleMs, (double)s.minSignalMcps, (unsigned long)s.minRangeMm,
+               (unsigned long)s.maxRangeMm, s.sweepLoop ? 1 : 0, (double)s.axisDeg[0], (double)s.axisDeg[1]);
+  if (w < 0 || (size_t)w >= cap - n) return 0;
+  n += (size_t)w;
   if (n + 2 > cap) return 0;
   buf[n++] = '\n';
   buf[n] = 0;

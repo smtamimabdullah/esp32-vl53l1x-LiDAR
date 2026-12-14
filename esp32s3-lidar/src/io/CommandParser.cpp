@@ -127,6 +127,39 @@ bool parseCommand(const char* line, Command& c) {
     else return fail(c, "usage: export ply|csv|xyz");
     return true;
   }
+  if (eq(cmd, "tofcfg")) {
+    c.type = Command::Type::TofCfg;
+    if (n < 3) return fail(c, "usage: tofcfg short|medium|long <budget_ms> [period_ms]");
+    if (eq(tok[1], "short") || eq(tok[1], "0")) c.values[0] = 0.f;
+    else if (eq(tok[1], "medium") || eq(tok[1], "1")) c.values[0] = 1.f;
+    else if (eq(tok[1], "long") || eq(tok[1], "2")) c.values[0] = 2.f;
+    else return fail(c, "tofcfg: mode must be short, medium or long");
+    if (!parseFloat(tok[2], c.values[1]) || c.values[1] <= 0.f) return fail(c, "tofcfg: bad budget_ms");
+    c.values[2] = c.values[1];
+    if (n >= 4 && (!parseFloat(tok[3], c.values[2]) || c.values[2] <= 0.f)) return fail(c, "tofcfg: bad period_ms");
+    c.nValues = 3;
+    return true;
+  }
+  if (eq(cmd, "filter")) {
+    c.type = Command::Type::Filter;
+    if (n < 4 || !parseFloat(tok[1], c.values[0]) || !parseFloat(tok[2], c.values[1]) ||
+        !parseFloat(tok[3], c.values[2]) || c.values[0] < 0.f || c.values[1] <= c.values[0] ||
+        c.values[1] > 4000.f || c.values[2] < 0.f)
+      return fail(c, "usage: filter <min_mm> <max_mm> <min_signal_mcps>  (0 <= min < max <= 4000)");
+    c.nValues = 3;
+    return true;
+  }
+  if (eq(cmd, "sweep")) {
+    c.type = Command::Type::Sweep;
+    return parseOnOff(n > 1 ? tok[1] : nullptr, c.flag) ? true : fail(c, "usage: sweep on|off");
+  }
+  if (eq(cmd, "settle")) {
+    c.type = Command::Type::Settle;
+    if (n < 2 || !parseFloat(tok[1], c.values[0]) || c.values[0] < 0.f || c.values[0] > 5000.f)
+      return fail(c, "usage: settle <0..5000 ms>");
+    c.nValues = 1;
+    return true;
+  }
   if (eq(cmd, "tof")) {
     if (n >= 2 && eq(tok[1], "reinit")) { c.type = Command::Type::TofReinit; return true; }
     return fail(c, "usage: tof reinit");
@@ -149,6 +182,10 @@ const char* helpText() {
       "  clear                       discard the stored cloud\n"
       "  flip                        rotate the whole cloud by 180 deg (resolves the magnet ambiguity)\n"
       "  stream on|off               live @P/@S lines on USB for tools/lidar_live.html\n"
+      "  tofcfg <short|medium|long> <budget_ms> [period_ms]   ranging mode/timing of both sensors (min 20 ms short, 33 ms others)\n"
+      "  filter <min_mm> <max_mm> <min_signal_mcps>            validity limits for points\n"
+      "  sweep on|off                continuous elevation sweep (live 3D, needs rotor lock)\n"
+      "  settle <ms>                 servo settling time before measurements are accepted\n"
       "  uart on|off                 binary point stream on the Pi UART\n"
       "  i2c                         I2C bus scan\n"
       "  tof reinit                  XSHUT-cycle and re-initialise both ToF sensors\n";

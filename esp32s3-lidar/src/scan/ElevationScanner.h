@@ -36,6 +36,8 @@ class ElevationScanner {
 
   ElevationScanner(IElevationActuator& act, const ElevationParams& p) : act_(act), p_(p) {}
 
+  void setSettleUs(uint32_t us) { p_.settleUs = us; }
+  uint32_t settleUs() const { return p_.settleUs; }
   void begin(int64_t nowUs);                       // go to idle elevation (boot settle)
   void holdAt(float stepDeg, int64_t nowUs);       // static elevation, no sweep
   bool startSweep(const float* stepsDeg, size_t n, uint32_t dwellPulses, int64_t nowUs);

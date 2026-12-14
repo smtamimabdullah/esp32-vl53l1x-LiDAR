@@ -9,6 +9,13 @@ class VL53L1X;
 
 namespace drivers {
 
+// Runtime ranging configuration shared by both sensors (the ROI is never part of it: full 27 deg FoV).
+struct TofConfig {
+  uint8_t mode = (uint8_t)cfg::kTofDistanceMode;  // 0 short, 1 medium, 2 long
+  uint32_t budgetUs = cfg::kTofTimingBudgetUs;
+  uint32_t periodMs = cfg::kTofPeriodMs;
+};
+
 struct TofStatus {
   bool online = false;
   uint32_t samples = 0, valid = 0, i2cErrors = 0, inits = 0, initFailures = 0;
@@ -34,6 +41,11 @@ class TofArray {
   bool poll(int64_t nowUs, lidar::TofSample& out);
   // Force an XSHUT cycle + re-init of both sensors now (console command).
   void requestReinit();
+  // Change distance mode / timing budget / period of both sensors while running. On rejection the
+  // previous setting is restored and `why` explains. Documented minimum budgets: 20 ms short, 33 ms medium/long.
+  bool configure(const TofConfig& c, const char** why);
+  const TofConfig& config() const { return cfg_; }
+  static uint32_t minBudgetUs(uint8_t mode) { return mode == 0 ? 20000UL : 33000UL; }
 
   bool online(int i) const { return st_[i].online; }
   bool allOnline() const { return st_[0].online && st_[1].online; }
@@ -43,6 +55,8 @@ class TofArray {
 
  private:
   bool initOne(int i, int64_t nowUs);
+  bool applyTo(int i, const TofConfig& c);
+  TofConfig cfg_;
   void setXshut(int i, bool enabled);
   void markOffline(int i, int64_t nowUs);
 

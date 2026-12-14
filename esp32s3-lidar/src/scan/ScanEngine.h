@@ -46,6 +46,13 @@ class ScanEngine {
   const float* steps() const { return steps_; }
   void setDwellPulses(uint32_t pulses) { p_.dwellPulses = pulses < 2 ? 2 : pulses; }  // half turns per step
   uint32_t dwellPulses() const { return p_.dwellPulses; }
+  void setBudgetUs(float us) { p_.budgetUs = us; }  // keep in step with the ToF timing budget
+  void setLimits(uint16_t minMm, uint16_t maxMm, float minSignalMcps) {
+    p_.minRangeMm = minMm;
+    p_.maxRangeMm = maxMm;
+    p_.minSignalMcps = minSignalMcps;
+  }
+  const ScanParams& params() const { return p_; }
 
   bool startScan(int64_t nowUs, bool sensorsOk, const char** whyNot);
   void stopScan(int64_t nowUs);

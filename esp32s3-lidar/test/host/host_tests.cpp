@@ -184,7 +184,7 @@ static void testTextStream() {
   CHECK(formatPointLine(p, b, 20) == 0, "point overflow");
   StatusSnapshot s;
   s.motorState = "RUN"; s.scanState = "SCANNING"; s.tof[0].online = true; s.tof[0].hasAngle = true; s.tof[0].azDeg = 10.f;
-  char sb[480];
+  char sb[640];
   n = formatStatusLine(s, sb, sizeof sb);
   CHECK(n > 0 && sb[n - 1] == '\n', "status line");
   CHECK(countFields(sb, n) == kStatusLineFields, "status fields %d", countFields(sb, n));
@@ -277,7 +277,7 @@ static void testEndToEnd(bool startOnOddPulse) {
         Ray rr;
         if (eng.currentRay(i, tNow, &rr)) { st.tof[i].hasAngle = true; st.tof[i].azDeg = rr.azDeg; st.tof[i].elDeg = rr.elDeg; }
       }
-      char sb[480];
+      char sb[640];
       size_t sn = formatStatusLine(st, sb, sizeof sb);
       sink.out.append(sb, sn);
     }
@@ -394,6 +394,14 @@ static void testParser() {
   CHECK(parseCommand("duty 140", c) && c.type == Command::Type::Error, "duty range");
   CHECK(parseCommand("steps -12, 0 12", c) && c.type == Command::Type::Steps && c.nValues == 3 && c.values[0] == -12.f && c.values[2] == 12.f, "steps");
   CHECK(parseCommand("stream on", c) && c.type == Command::Type::Stream && c.flag, "stream on");
+  CHECK(parseCommand("tofcfg short 20", c) && c.type == Command::Type::TofCfg && c.values[0] == 0.f && c.values[1] == 20.f && c.values[2] == 20.f, "tofcfg default period");
+  CHECK(parseCommand("tofcfg long 50 66", c) && c.type == Command::Type::TofCfg && c.values[0] == 2.f && c.values[2] == 66.f, "tofcfg long");
+  CHECK(parseCommand("tofcfg fast 20", c) && c.type == Command::Type::Error, "tofcfg bad mode");
+  CHECK(parseCommand("filter 50 3000 0.5", c) && c.type == Command::Type::Filter && c.values[1] == 3000.f && c.values[2] == 0.5f, "filter");
+  CHECK(parseCommand("filter 500 300 0", c) && c.type == Command::Type::Error, "filter min>max");
+  CHECK(parseCommand("sweep on", c) && c.type == Command::Type::Sweep && c.flag, "sweep on");
+  CHECK(parseCommand("settle 250", c) && c.type == Command::Type::Settle && c.values[0] == 250.f, "settle");
+  CHECK(parseCommand("settle 9000", c) && c.type == Command::Type::Error, "settle range");
   CHECK(parseCommand("scan", c) && c.type == Command::Type::ScanStart, "scan");
   CHECK(parseCommand("scan stop", c) && c.type == Command::Type::ScanStop, "scan stop");
   CHECK(parseCommand("export csv", c) && c.type == Command::Type::Export && c.format == 1, "export csv");

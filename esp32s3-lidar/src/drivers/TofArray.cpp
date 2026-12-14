@@ -58,15 +58,15 @@ bool TofArray::initOne(int i, int64_t nowUs) {
     bus_->beginTransmission(cfg::kTofAddr[i]);
     ok = (bus_->endTransmission() == 0);
   }
-  if (ok) ok = d.setDistanceMode(static_cast<VL53L1X::DistanceMode>(cfg::kTofDistanceMode));
-  if (ok) ok = d.setMeasurementTimingBudget(cfg::kTofTimingBudgetUs);
+  if (ok) ok = d.setDistanceMode(static_cast<VL53L1X::DistanceMode>(cfg_.mode));
+  if (ok) ok = d.setMeasurementTimingBudget(cfg_.budgetUs);
   // NOTE: setROISize() is deliberately never called -> full 16x16 SPAD array = native 27 deg FoV.
   if (!ok) {
     setXshut(i, false);  // keep a failed sensor in reset so it cannot collide on 0x29
     st_[i].initFailures++;
     return false;
   }
-  d.startContinuous(cfg::kTofPeriodMs);
+  d.startContinuous(cfg_.periodMs);
   st_[i].online = true;
   st_[i].lastDataUs = nowUs;
   nextPollUs_[i] = 0;
@@ -78,6 +78,44 @@ void TofArray::markOffline(int i, int64_t nowUs) {
   st_[i].online = false;
   setXshut(i, false);
   nextRetryUs_[i] = nowUs + (int64_t)cfg::kTofRetryMs * 1000;
+}
+
+bool TofArray::applyTo(int i, const TofConfig& c) {
+  VL53L1X& d = *dev_[i];
+  d.stopContinuous();
+  // setDistanceMode() re-applies the old budget internally (result ignored), then the wanted budget is set and checked.
+  bool ok = d.setDistanceMode(static_cast<VL53L1X::DistanceMode>(c.mode));
+  ok = ok && d.setMeasurementTimingBudget(c.budgetUs * 1UL);
+  d.startContinuous(c.periodMs);
+  nextPollUs_[i] = 0;
+  st_[i].lastDataUs = esp_timer_get_time();  // restart the stale-data watchdog
+  consecErr_[i] = 0;
+  return ok;
+}
+
+bool TofArray::configure(const TofConfig& c, const char** why) {
+  const char* msg = nullptr;
+  if (c.mode > 2) msg = "mode must be short, medium or long";
+  else if (c.budgetUs < minBudgetUs(c.mode)) msg = "budget below the documented minimum (20 ms short, 33 ms medium/long)";
+  else if (c.budgetUs > 500000UL) msg = "budget above 500 ms";
+  else if ((uint64_t)c.periodMs * 1000ULL < c.budgetUs) msg = "period must be >= budget";
+  if (msg) {
+    if (why) *why = msg;
+    return false;
+  }
+  bool ok = true;
+  for (int i = 0; i < cfg::kNumSensors; ++i) {
+    if (st_[i].online) ok = applyTo(i, c) && ok;
+  }
+  if (!ok) {  // restore the previous, known-good setting
+    for (int i = 0; i < cfg::kNumSensors; ++i) {
+      if (st_[i].online) applyTo(i, cfg_);
+    }
+    if (why) *why = "a sensor rejected the setting, previous one restored";
+    return false;
+  }
+  cfg_ = c;  // offline sensors pick it up when they are re-initialised
+  return true;
 }
 
 void TofArray::requestReinit() {
@@ -123,7 +161,7 @@ bool TofArray::poll(int64_t now, lidar::TofSample& out) {
     s.sensor = (uint8_t)i;
     s.tReadyUs = tReady;
     // Integration window: ended just before the data-ready flag was seen.
-    s.tMidUs = tReady - cfg::kTofTimestampBiasUs - (int64_t)(cfg::kTofTimingBudgetUs / 2);
+    s.tMidUs = tReady - cfg::kTofTimestampBiasUs - (int64_t)(cfg_.budgetUs / 2);
     s.rangeMm = r.range_mm;
     s.status = (uint8_t)r.range_status;
     s.signalMcps = r.peak_signal_count_rate_MCPS;

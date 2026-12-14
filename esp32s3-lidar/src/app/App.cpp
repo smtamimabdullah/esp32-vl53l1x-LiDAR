@@ -118,17 +118,26 @@ void App::handleScanEvents(int64_t now) {
   const ScanEngine::Event ev = engine_.takeEvent();
   if (ev == ScanEngine::Event::Started) {
     scanStartUs_ = now;
-    say("SCAN #%u started: %u steps x %u rev, %.1f RPM", (unsigned)engine_.scanId(), (unsigned)engine_.stepCount(),
-        (unsigned)(engine_.dwellPulses() / 2), (double)tracker_.rpmFiltered());
+    if (!sweepLoop_)
+      say("SCAN #%u started: %u steps x %u rev, %.1f RPM", (unsigned)engine_.scanId(), (unsigned)engine_.stepCount(),
+          (unsigned)(engine_.dwellPulses() / 2), (double)tracker_.rpmFiltered());
   } else if (ev == ScanEngine::Event::Complete) {
-    say("SCAN #%u complete in %.1f s: %u points (%u valid)%s", (unsigned)engine_.scanId(),
-        (double)(now - scanStartUs_) * 1e-6, (unsigned)cloud_.size(), (unsigned)cloud_.validCount(),
-        engine_.stats().cloudFull ? "  [cloud buffer was full, points dropped]" : "");
-    if (cfg::kAutoExport == 1) startExport(CloudExporter::Format::Ply);
-    else if (cfg::kAutoExport == 2) startExport(CloudExporter::Format::Csv);
-    else if (cfg::kAutoExport == 3) startExport(CloudExporter::Format::Xyz);
+    if (!sweepLoop_) {  // in continuous mode every sweep restarts at once, no per-sweep message or export
+      say("SCAN #%u complete in %.1f s: %u points (%u valid)%s", (unsigned)engine_.scanId(),
+          (double)(now - scanStartUs_) * 1e-6, (unsigned)cloud_.size(), (unsigned)cloud_.validCount(),
+          engine_.stats().cloudFull ? "  [cloud buffer was full, points dropped]" : "");
+      if (cfg::kAutoExport == 1) startExport(CloudExporter::Format::Ply);
+      else if (cfg::kAutoExport == 2) startExport(CloudExporter::Format::Csv);
+      else if (cfg::kAutoExport == 3) startExport(CloudExporter::Format::Xyz);
+    }
   } else if (ev == ScanEngine::Event::Aborted) {
     say("SCAN aborted: %s (%u points kept)", engine_.abortReason(), (unsigned)cloud_.size());
+  }
+  // Continuous sweep: keep tilting through the elevation steps so the live view builds a 3D cloud.
+  if (sweepLoop_ && engine_.state() != ScanEngine::State::Scanning && !exporter_.active() &&
+      tracker_.locked() && now - lastSweepTryUs_ >= 500000) {
+    lastSweepTryUs_ = now;
+    engine_.startScan(now, tof_.allOnline(), nullptr);
   }
   if (cfg::kAutoStartScan && tracker_.locked() && engine_.state() != ScanEngine::State::Scanning &&
       !exporter_.active() && engine_.state() == ScanEngine::State::Idle) {
@@ -222,7 +231,10 @@ void App::execute(const Command& c, int64_t now) {
       if (!engine_.startScan(now, tof_.allOnline(), &why)) say("scan refused: %s", why ? why : "?");
       break;
     }
-    case T::ScanStop: engine_.stopScan(now); break;
+    case T::ScanStop:
+      sweepLoop_ = false;
+      engine_.stopScan(now);
+      break;
     case T::Steps: {
       if (c.nValues < 1 || c.nValues > (int)ScanEngine::kMaxSteps) { say("steps: 1..%u values", (unsigned)ScanEngine::kMaxSteps); break; }
       engine_.setSteps(c.values, (size_t)c.nValues);
@@ -234,6 +246,7 @@ void App::execute(const Command& c, int64_t now) {
       say("dwell = %u revolution(s) per elevation step", (unsigned)(engine_.dwellPulses() / 2));
       break;
     case T::Elev:
+      sweepLoop_ = false;
       if (engine_.state() == ScanEngine::State::Scanning) engine_.stopScan(now);
       elev_.holdAt(c.values[0], now);
       say("elevation hold %.1f deg", (double)c.values[0]);
@@ -252,6 +265,36 @@ void App::execute(const Command& c, int64_t now) {
       say("heading flipped by 180 deg (now %s)", engine_.headingFlipped() ? "ON" : "off");
       break;
     case T::Stream: stream_.setEnabled(c.flag); say("live stream %s", c.flag ? "on" : "off"); break;
+    case T::TofCfg: {
+      if (engine_.state() == ScanEngine::State::Scanning) { say("tofcfg refused: stop the scan/sweep first"); break; }
+      drivers::TofConfig tc;
+      tc.mode = (uint8_t)(c.values[0] + 0.5f);
+      tc.budgetUs = (uint32_t)(c.values[1] * 1000.f + 0.5f);
+      tc.periodMs = (uint32_t)(c.values[2] + 0.5f);
+      const char* why = nullptr;
+      if (tof_.configure(tc, &why)) {
+        engine_.setBudgetUs((float)tc.budgetUs);
+        say("tofcfg ok: mode=%s budget=%lu ms period=%lu ms", tc.mode == 0 ? "short" : tc.mode == 1 ? "medium" : "long",
+            (unsigned long)(tc.budgetUs / 1000), (unsigned long)tc.periodMs);
+      } else {
+        say("tofcfg refused: %s", why ? why : "?");
+      }
+      break;
+    }
+    case T::Filter:
+      engine_.setLimits((uint16_t)c.values[0], (uint16_t)c.values[1], c.values[2]);
+      say("filter: range %u..%u mm, min signal %.2f Mcps", (unsigned)c.values[0], (unsigned)c.values[1], (double)c.values[2]);
+      break;
+    case T::Sweep:
+      sweepLoop_ = c.flag;
+      lastSweepTryUs_ = 0;
+      if (!c.flag && engine_.state() == ScanEngine::State::Scanning) engine_.stopScan(now);
+      say("continuous sweep %s%s", c.flag ? "on" : "off", c.flag && !tracker_.locked() ? " (waiting for rotor lock)" : "");
+      break;
+    case T::Settle:
+      elev_.setSettleUs((uint32_t)(c.values[0] * 1000.f + 0.5f));
+      say("servo settle = %.0f ms", (double)c.values[0]);
+      break;
     case T::Uart: uart_.setEnabled(c.flag); say("uart stream %s", uart_.enabled() ? "on" : "off"); break;
     case T::I2c: i2cScan(); break;
     case T::TofReinit: tof_.requestReinit(); say("ToF re-initialisation requested"); break;
@@ -347,7 +390,19 @@ void App::emitStatusLine(int64_t now) {
       t.elDeg = ray.elDeg;
     }
   }
-  char buf[480];
+  const drivers::TofConfig& tc = tof_.config();
+  s.tofMode = tc.mode;
+  s.budgetMs = tc.budgetUs / 1000;
+  s.periodMs = tc.periodMs;
+  s.dwellRevs = engine_.dwellPulses() / 2;
+  s.settleMs = elev_.settleUs() / 1000;
+  s.minSignalMcps = engine_.params().minSignalMcps;
+  s.minRangeMm = engine_.params().minRangeMm;
+  s.maxRangeMm = engine_.params().maxRangeMm;
+  s.sweepLoop = sweepLoop_;
+  s.axisDeg[0] = elev_.axisDeg(0);
+  s.axisDeg[1] = elev_.axisDeg(1);
+  char buf[640];
   const size_t n = lidar::formatStatusLine(s, buf, sizeof(buf));
   if (n > 0 && canPrint(n)) Serial.write((const uint8_t*)buf, n);
 }
