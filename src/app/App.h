@@ -41,6 +41,7 @@ class App {
   void pumpExport();
   void printStatus(int64_t now);
   void emitStatusLine(int64_t now);
+  void emitAttitudeLine(int64_t now);
 
   // console
   void execute(const lidar::Command& c, int64_t now);
@@ -84,6 +85,9 @@ class App {
   int64_t lastStatusUs_ = 0;
   int64_t scanStartUs_ = 0;
   int64_t lastLoopUs_ = 0;
+  int64_t lastRampUs_ = 0;
+  int64_t lastAttUs_ = 0;
+  float rampedDuty_ = 0.f;
   uint32_t maxLoopUs_ = 0;
   char line_[96];
   size_t lineLen_ = 0;

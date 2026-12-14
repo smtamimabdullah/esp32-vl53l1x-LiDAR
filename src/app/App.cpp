@@ -4,6 +4,7 @@
 #include "io/TxPipe.h"
 
 #include <Wire.h>
+#include <esp_system.h>
 #include <esp_timer.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -45,6 +46,29 @@ void App::sayRaw(const char* s) {
   if (canPrint(n)) io::tx::write((const uint8_t*)s, n);
 }
 
+// ----------------------------------------------------------------------------- reset diagnosis
+namespace {
+RTC_NOINIT_ATTR uint32_t g_bootMagic;
+RTC_NOINIT_ATTR uint32_t g_bootCount;
+RTC_NOINIT_ATTR uint32_t g_abnormalBoots;  // brownout / panic / watchdog resets since power-up
+
+const char* resetName(esp_reset_reason_t r, bool* abnormal) {
+  *abnormal = false;
+  switch (r) {
+    case ESP_RST_POWERON: return "power-on";
+    case ESP_RST_EXT: return "external reset pin";
+    case ESP_RST_SW: return "software restart";
+    case ESP_RST_DEEPSLEEP: return "deep sleep wake";
+    case ESP_RST_PANIC: *abnormal = true; return "PANIC (crash / exception)";
+    case ESP_RST_INT_WDT: *abnormal = true; return "INTERRUPT WATCHDOG";
+    case ESP_RST_TASK_WDT: *abnormal = true; return "TASK WATCHDOG";
+    case ESP_RST_WDT: *abnormal = true; return "WATCHDOG";
+    case ESP_RST_BROWNOUT: *abnormal = true; return "BROWNOUT (supply voltage dipped: motor / power wiring)";
+    default: return "other/unknown";
+  }
+}
+}  // namespace
+
 // ----------------------------------------------------------------------------- setup
 void App::begin() {
   Serial.setTxBufferSize(8192);
@@ -70,6 +94,16 @@ void App::begin() {
   stream_.setEnabled(cfg::kStreamDefault);
 
   sayRaw("\n");
+  {
+    const esp_reset_reason_t rr = esp_reset_reason();
+    bool bad = false;
+    const char* nm = resetName(rr, &bad);
+    if (g_bootMagic != 0x1D4A5C0Eu || rr == ESP_RST_POWERON) { g_bootMagic = 0x1D4A5C0Eu; g_bootCount = 0; g_abnormalBoots = 0; }
+    g_bootCount++;
+    if (bad) g_abnormalBoots++;
+    say("BOOT #%lu since power-up, last reset reason: %s | abnormal resets so far: %lu", (unsigned long)g_bootCount, nm,
+        (unsigned long)g_abnormalBoots);
+  }
   say("=== ESP32-S3 rotating dual-VL53L1X LiDAR | X fwd, Y left, Z up | type 'help' ===");
   tof_.begin(busMain_, now);
   for (int i = 0; i < cfg::kNumSensors; ++i) {
@@ -123,7 +157,14 @@ void App::runMotor(int64_t now) {
   const bool valid = tracker_.rpmValid(now);
   if (!manualDuty_) motor_.tick(now, valid, tracker_.rpmFiltered(), newRpmSample_);  // manual PWM bypasses the speed loop
   newRpmSample_ = false;
-  motorDrv_.setDuty(manualDuty_ ? manualDutyValue_ : motor_.duty());
+  {  // limit how fast the duty may RISE: a hard 0 -> 100 % step is an inrush current spike on the shared 3V3 rail
+    const float want = manualDuty_ ? manualDutyValue_ : motor_.duty();
+    const float dt = lastRampUs_ ? (float)(now - lastRampUs_) * 1e-6f : 0.f;
+    lastRampUs_ = now;
+    const float maxUp = cfg::kMotorMaxRiseDutyPerS * (dt > 0.1f ? 0.1f : dt);
+    rampedDuty_ = want <= rampedDuty_ ? want : (want - rampedDuty_ > maxUp ? rampedDuty_ + maxUp : want);
+    motorDrv_.setDuty(rampedDuty_);
+  }
   if (motor_.state() != lastMotorState_) {
     lastMotorState_ = motor_.state();
     say("MOTOR -> %s", MotorControl::stateName(lastMotorState_));
@@ -378,7 +419,7 @@ void App::execute(const Command& c, int64_t now) {
 
 // ----------------------------------------------------------------------------- status
 void App::printStatus(int64_t now) {
-  char buf[1000];
+  char buf[1200];
   size_t n = 0;
   auto add = [&](const char* fmt, ...) {
     if (n >= sizeof(buf) - 2) return;
@@ -428,6 +469,10 @@ void App::printStatus(int64_t now) {
       (unsigned long)(busMain_.lockTimeouts() + (cfg::kImuSeparateBus ? busImu_.lockTimeouts() : 0)),
       (unsigned long)io::tx::droppedMessages());
   rt::clearStats();
+  const rt::StackFree sf = rt::stackFree();
+  add("          STACK free bytes: tof %lu io %lu tx %lu | heap free %lu | boots %lu (abnormal %lu)\n", (unsigned long)sf.tof,
+      (unsigned long)sf.io, (unsigned long)sf.tx, (unsigned long)ESP.getFreeHeap(), (unsigned long)g_bootCount,
+      (unsigned long)g_abnormalBoots);
   if (canPrint(n)) io::tx::write((const uint8_t*)buf, n);
 }
 
@@ -495,6 +540,14 @@ void App::emitStatusLine(int64_t now) {
   if (n > 0 && canPrint(n)) io::tx::write((const uint8_t*)buf, n);
 }
 
+void App::emitAttitudeLine(int64_t now) {
+  const lidar::Quat q = imu_.attitude();
+  char buf[96];
+  const int n = snprintf(buf, sizeof(buf), "@Q,%.3f,%.4f,%.4f,%.4f,%.4f\n", (double)now * 1e-6, (double)q.w, (double)q.x, (double)q.y,
+                         (double)q.z);
+  if (n > 0 && canPrint((size_t)n)) io::tx::write((const uint8_t*)buf, (size_t)n);
+}
+
 // ----------------------------------------------------------------------------- loop
 void App::update() {
   const int64_t now = esp_timer_get_time();
@@ -512,6 +565,11 @@ void App::update() {
   pumpExport();
 
   stream_.setPaused(exporter_.active());
+  if (cfg::kEnableImu && stream_.enabled() && !exporter_.active() && imu_.online() &&
+      now - lastAttUs_ >= (int64_t)cfg::kAttitudePeriodMs * 1000) {
+    lastAttUs_ = now;
+    emitAttitudeLine(now);
+  }
   if ((monitor_ || stream_.enabled()) && !exporter_.active() &&
       now - lastStatusUs_ >= (int64_t)cfg::kStatusPeriodMs * 1000) {
     lastStatusUs_ = now;

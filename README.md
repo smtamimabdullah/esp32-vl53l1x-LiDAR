@@ -265,3 +265,11 @@ Stream format (plain text, also visible in any serial monitor):
 * **Optional**: `kImuSeparateBus` (+ `kPinImuSda` / `kPinImuScl`) moves the MPU6050 to `Wire1`; OFF by default because it needs rewiring. Your confirmed GPIOs are untouched.
 * RAM cost: about 8 KB TX ring + 1.4 KB ToF ring + 13 KB task stacks.
 * Not verified on hardware; the stack sizes and task priorities in `config.h` are [ASSUMED] starting values. The `RT` line shows whether the gaps stay small.
+
+## 13. Finding the cause of random resets
+* At every boot the console prints `BOOT #n ... last reset reason: ...`. **BROWNOUT** = the 3V3 rail dipped (motor inrush / shared wiring); **PANIC / WATCHDOG** = a firmware fault. The monitor status shows `boots (abnormal N)` and the free stack of each task (`STACK free bytes`): a value near 0 means that task needs a bigger `k...TaskStack`.
+* `kReedDebounceUs` is now 20 ms (350 RPM = 85 ms between pulses). `kMotorMaxRiseDutyPerS` limits how fast PWM may rise (falling is immediate).
+* Hardware checklist if BROWNOUT appears: flyback diode across the N20 motor, 470-1000 uF electrolytic + 100 nF ceramic across the motor terminals and at the ESP 5V/3V3 input, 100 nF at each sensor, motor ground returned to the supply directly (star ground), motor on its own supply or a regulator able to take the start-up current.
+
+## 14. Fast attitude line
+With the stream on and the IMU online the firmware sends `@Q,t,qw,qx,qy,qz` every `kAttitudePeriodMs` (40 ms, 25 Hz, about 1.2 KB/s). The 500 ms `@S` line used to be the only carrier of the attitude, so the GUI hub model and roll/pitch/yaw updated just twice a second. Unknown lines are ignored by older GUIs. The monitor's `RT` line shows the real IMU rate (`imu .. Hz`) and `skips`.

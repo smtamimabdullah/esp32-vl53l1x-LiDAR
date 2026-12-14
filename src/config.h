@@ -49,7 +49,7 @@ constexpr bool     kStoreInvalidPoints = false; // true: keep invalid readings i
 
 // ---- Reed switch / rotor timing ---------------------------------------------------
 constexpr bool     kReedFallingEdge = true;     // INPUT_PULLUP, switch closes to GND -> FALLING edge
-constexpr uint32_t kReedDebounceUs = 3000;      // hard ISR debounce
+constexpr uint32_t kReedDebounceUs = 20000;     // hard ISR debounce. 350 RPM = 85 ms between pulses, so up to ~40 ms is safe; 20 ms swallows reed chatter / motor EMI bursts (was 3 ms: 14000 edges for 630 pulses)
 constexpr float    kReedMinIntervalFrac = 0.5f; // after lock: reject pulses closer than 50 % of expected interval
 constexpr float    kReedMissedTolerance = 0.3f; // gap ~ integer multiple (+-0.3) of expected -> missed pulse(s) re-inserted
 constexpr int      kLockIntervals = 3;          // consecutive consistent intervals needed for lock (<=3)
@@ -62,6 +62,7 @@ constexpr float    kRpmFilterAlpha = 0.5f;      // EMA for the filtered RPM used
 // ---- Motor / speed control -----------------------------------------------------------
 constexpr uint32_t kMotorPwmHz = 20000;         // [ASSUMED]
 constexpr uint8_t  kMotorPwmBits = 10;
+constexpr float    kMotorMaxRiseDutyPerS = 1.0f; // [ASSUMED] duty may RISE by at most 100 %/s (0 -> full in 1 s): limits the start-up current spike that can brown out the 3V3 rail; falling is immediate
 constexpr int      kMotorLedcChannel = 0;
 constexpr float    kTargetRpm = 100.0f;         // default target (runtime: "rpm <value>")
 constexpr float    kMinTargetRpm = 20.0f;
@@ -127,6 +128,7 @@ constexpr size_t   kMaxPoints = 4000;           // ~48 B per point
 constexpr bool     kAutoStartScan = false;      // true: start a sweep as soon as the rotor is locked
 constexpr int      kAutoExport = 0;             // after a sweep: 0 none, 1 PLY, 2 CSV, 3 XYZ
 constexpr uint32_t kStatusPeriodMs = 500;
+constexpr uint32_t kAttitudePeriodMs = 40;      // fast "@Q" attitude line (25 Hz) so the GUI hub model follows the gyro; the 500 ms status line carried it before
 constexpr bool     kStreamDefault = false;      // live @P/@S lines for the GUI (the GUI sends "stream on" itself)
 constexpr uint32_t kSerialBaud = 115200;        // ignored by native USB CDC
 

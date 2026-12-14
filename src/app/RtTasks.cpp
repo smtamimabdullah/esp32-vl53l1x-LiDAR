@@ -18,6 +18,7 @@ TofRing g_tofRing;
 Stats g_stats;
 Context g_ctx{};
 volatile bool g_ioReady = false;
+TaskHandle_t g_hTof = nullptr, g_hIo = nullptr, g_hTx = nullptr;
 
 inline void trackGap(int64_t& last, volatile uint32_t& maxGap) {
   const int64_t now = esp_timer_get_time();
@@ -64,15 +65,19 @@ TofRing& tofRing() { return g_tofRing; }
 const Stats& stats() { return g_stats; }
 void clearStats() { g_stats.tofMaxGapUs = 0; g_stats.ioMaxGapUs = 0; }
 bool ioReady() { return g_ioReady; }
+StackFree stackFree() {
+  auto f = [](TaskHandle_t h) { return h ? (uint32_t)uxTaskGetStackHighWaterMark(h) : 0u; };  // ESP-IDF: bytes
+  return StackFree{f(g_hTof), f(g_hIo), f(g_hTx)};
+}
 
 bool startTxTask() {
-  return xTaskCreatePinnedToCore(txTask, "lidar_tx", cfg::kTxTaskStack, nullptr, cfg::kTxTaskPrio, nullptr, cfg::kTxTaskCore) == pdPASS;
+  return xTaskCreatePinnedToCore(txTask, "lidar_tx", cfg::kTxTaskStack, nullptr, cfg::kTxTaskPrio, &g_hTx, cfg::kTxTaskCore) == pdPASS;
 }
 
 bool startSensorTasks(const Context& ctx) {
   g_ctx = ctx;
-  const bool a = xTaskCreatePinnedToCore(ioTask, "lidar_io", cfg::kIoTaskStack, nullptr, cfg::kIoTaskPrio, nullptr, cfg::kIoTaskCore) == pdPASS;
-  const bool b = xTaskCreatePinnedToCore(tofTask, "lidar_tof", cfg::kTofTaskStack, nullptr, cfg::kTofTaskPrio, nullptr, cfg::kTofTaskCore) == pdPASS;
+  const bool a = xTaskCreatePinnedToCore(ioTask, "lidar_io", cfg::kIoTaskStack, nullptr, cfg::kIoTaskPrio, &g_hIo, cfg::kIoTaskCore) == pdPASS;
+  const bool b = xTaskCreatePinnedToCore(tofTask, "lidar_tof", cfg::kTofTaskStack, nullptr, cfg::kTofTaskPrio, &g_hTof, cfg::kTofTaskCore) == pdPASS;
   return a && b;
 }
 

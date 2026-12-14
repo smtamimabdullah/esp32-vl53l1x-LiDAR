@@ -24,6 +24,8 @@ struct Stats {
   volatile uint32_t ioMaxGapUs = 0;   // same for the IO task (IMU cadence)
 };
 const Stats& stats();
+struct StackFree { uint32_t tof, io, tx; };  // bytes never used so far (high-water mark); near 0 = overflow imminent
+StackFree stackFree();
 void clearStats();
 
 struct Context {

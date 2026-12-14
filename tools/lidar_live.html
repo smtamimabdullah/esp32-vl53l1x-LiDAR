@@ -306,6 +306,7 @@ function handleLine(line) {
   }
   if (line.startsWith("@P,")) return handlePoint(line);
   if (line.startsWith("@S,")) return handleStatus(line);
+  if (line.startsWith("@Q,")) return handleAttitude(line);
   if (/^scan refused|^SCAN aborted|^scan:/i.test(line)) flash(line);
   if (line.length) log(line);
 }
@@ -341,6 +342,22 @@ function parseStatus(f) {
   if (st.hasImu) st.imu = { on: f[48] === "1", cal: n(49), room: f[50] === "1", q: [n(51), n(52), n(53), n(54)], roll: n(55), pitch: n(56), yaw: n(57), hz: n(58) };
   if (st.hasCfg) Object.assign(st, { mode: n(37), budget: n(38), period: n(39), dwell: n(40), settle: n(41), minSig: n(42), minR: n(43), maxR: n(44), sweep: f[45] === "1", axis: [n(46), n(47)] });
   return st;
+}
+
+// Fast attitude line "@Q,t,qw,qx,qy,qz" (25 Hz): keeps the hub model and the roll/pitch/yaw readout live between 500 ms status lines.
+function eulerDeg(q) {
+  const [w, x, y, z] = q, R = 180 / Math.PI;
+  const s = Math.max(-1, Math.min(1, 2 * (x * z - w * y)));
+  return [Math.atan2(2 * (y * z + w * x), 1 - 2 * (x * x + y * y)) * R, Math.asin(s) * R, Math.atan2(2 * (x * y + w * z), 1 - 2 * (y * y + z * z)) * R];
+}
+function handleAttitude(line) {
+  const f = line.split(",");
+  if (f.length < 6 || !S.st || !S.st.hasImu || !S.st.imu) return;
+  const q = [parseFloat(f[2]), parseFloat(f[3]), parseFloat(f[4]), parseFloat(f[5])];
+  if (q.some(v => !isFinite(v))) return;
+  const m = S.st.imu, e = eulerDeg(q);
+  m.q = q; m.roll = e[0]; m.pitch = e[1]; m.yaw = e[2];
+  updateImuCard(S.st);  // the draw loop redraws the hub model every frame from S.st.imu.q
 }
 
 function handleStatus(line) {
