@@ -106,10 +106,12 @@
         <button id="btnFree" class="primary small" disabled title="Endless scan at one elevation: move the hub by hand, press Stop to end">Free capture</button>
         <button id="btnClearCap" class="small">Clear capture</button>
         <button id="btnSaveCap2" class="small">Save capture (PLY)</button>
+        <span id="capInfo" class="lbl mono"></span>
       </div>
       <div id="canvasWrap">
         <canvas id="cv"></canvas>
         <div id="flat"></div>
+        <div id="emptyCap" style="position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:var(--dim);font-size:14px;text-align:center;pointer-events:none;padding:0 20px">The scan capture is empty.<br>Press <b>&nbsp;Capture scan&nbsp;</b> (elevation steps) or <b>&nbsp;Free capture&nbsp;</b> (hold one elevation, move the hub).</div>
         <div id="legend"></div>
         <div id="hint">3D: drag to rotate, wheel to zoom</div>
       </div>
@@ -774,10 +776,26 @@ function updateMetrics() {
   const now = performance.now(), m = computeMetrics(now - (+$("mWin").value) * 1000, now);
   S.metrics = m;
   for (const t of TILES) $("mt_" + t[0]).innerHTML = t[3](m) + (t[2] ? '<span class="u">' + t[2] + "</span>" : "");
-  const flat = S.st && m.n > 20 && Number.isFinite(m.elSpan) && m.elSpan < 2;
+  // judge the data that is actually displayed: the capture in capture mode, else the live window
+  const useCap = $("dataMode").value !== "live";
+  let n = m.n, span = m.elSpan;
+  if (useCap) {
+    n = S.scanPts.length;
+    if (n) { let lo = Infinity, hi = -Infinity; for (const p of S.scanPts) { lo = Math.min(lo, p.el); hi = Math.max(hi, p.el); } span = hi - lo; } else span = NaN;
+  }
+  const room = S.st && S.st.hasImu && S.st.imu.room;
+  const flat = S.st && n > 20 && Number.isFinite(span) && span < 2;
   const fl = $("flat");
-  if (flat && S.view !== "top") { fl.style.display = "block"; fl.textContent = "Flat scan: elevation does not change (span " + m.elSpan.toFixed(1) + "°). Use Hold elevation or Continuous 3D sweep, and check servo wiring and power."; }
-  else fl.style.display = "none";
+  if (flat && S.view !== "top") {
+    fl.style.display = "block";
+    fl.textContent = useCap
+      ? (room ? "Flat capture (elevation span " + span.toFixed(1) + "°): rotate the hub in roll/pitch while capturing to add height."
+              : "Flat capture (elevation span " + span.toFixed(1) + "°): it holds one elevation. Use Capture scan (elevation steps), set Hold elevation, or switch to Room frame and rotate the hub.")
+      : "Flat scan: elevation does not change (span " + span.toFixed(1) + "°). Use Hold elevation or Continuous 3D sweep, and check servo wiring and power.";
+  } else fl.style.display = "none";
+  $("emptyCap").style.display = useCap && S.scanPts.length === 0 && !S.scanning ? "flex" : "none";
+  const cl = new Set(S.scanPts.map(p => p.step)).size;
+  $("capInfo").textContent = "capture: " + S.scanPts.length + " pts" + (S.scanPts.length ? ", " + cl + " layer(s), el span " + (Number.isFinite(span) && useCap ? span.toFixed(1) : (() => { let lo = Infinity, hi = -Infinity; for (const p of S.scanPts) { lo = Math.min(lo, p.el); hi = Math.max(hi, p.el); } return (hi - lo).toFixed(1); })()) + "°, sphere " + fx(sphereCov(S.scanPts), 0) + "%" : "") + (S.scanning ? " (capturing)" : "");
   $("btInfo").textContent = flat ? "2D: elevation not changing" : "";
 }
 const COLS = [["n", "#"], ["time", "time"], ["pwm", "PWM 0-255"], ["ctl", "control"], ["rpm", "RPM meas (reed)"], ["mode", "mode"], ["budget", "budget ms"], ["period", "period ms"], ["dwell", "revs/step"],
@@ -1042,10 +1060,19 @@ $("btnSave").addEventListener("click", () => saveLivePly(S.pts, "live"));
 $("btnSaveCap").addEventListener("click", () => saveLivePly(S.scanPts, "capture"));
 $("btnClearCap").addEventListener("click", () => { S.scanPts = []; });
 $("btnSaveCap2").addEventListener("click", () => saveLivePly(S.scanPts, "capture"));
+function capWatch() {  // tell the user when a capture was requested but nothing arrives
+  setTimeout(() => {
+    if (S.scanPts.length === 0 && S.connected) {
+      const st = S.st;
+      flash("No scan points after 4 s: " + (st && !st.lock ? "rotor is not locked" : st && st.scan !== "SCANNING" ? "the board did not start the scan (see the console)" : "no valid ToF readings (check valid %, range filter and signal)"));
+    }
+  }, 4000);
+}
 $("btnCapScan").addEventListener("click", async () => {  // one click: show the capture view, empty it, run one scan
   $("dataMode").value = "capture"; S.scanPts = [];
   await send("sweep off"); await send("scan");
   flash("scan requested, waiting for points ... (needs rotor lock)");
+  capWatch();
 });
 $("btnSend").addEventListener("click", () => { const v = $("cmd").value.trim(); if (v) { send(v); $("cmd").value = ""; } });
 $("cmd").addEventListener("keydown", e => { if (e.key === "Enter") $("btnSend").click(); });
@@ -1063,6 +1090,7 @@ $("btnFree").addEventListener("click", async () => {   // endless scan at the he
   $("dataMode").value = "capture"; S.scanPts = [];
   await send("sweep off"); await send("scan free " + $("elSlider").value);
   flash("free capture: move the hub, press Stop to end (needs rotor lock)");
+  capWatch();
 });
 $("btnMxStop").addEventListener("click", stopMatrix);
 navigator.serial && navigator.serial.addEventListener("disconnect", () => { if (S.port) disconnect(true); });
