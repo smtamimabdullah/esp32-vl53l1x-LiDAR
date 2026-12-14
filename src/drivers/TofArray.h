@@ -1,9 +1,14 @@
 #pragma once
 #include <Arduino.h>
 #include <Wire.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+
+#include <atomic>
 
 #include "config.h"
 #include "core/Types.h"
+#include "drivers/I2cBus.h"
 
 class VL53L1X;
 
@@ -19,6 +24,7 @@ struct TofConfig {
 struct TofStatus {
   bool online = false;
   uint32_t samples = 0, valid = 0, i2cErrors = 0, inits = 0, initFailures = 0;
+  uint32_t lateDrops = 0, busSkips = 0;  // late: polling gap too long for a trustworthy timestamp; skips: bus mutex not obtained
   int64_t lastDataUs = 0;
   lidar::TofSample last;
 };
@@ -34,13 +40,14 @@ class TofArray {
   TofArray(const TofArray&) = delete;
   TofArray& operator=(const TofArray&) = delete;
 
-  // Blocking, called once at boot (about 100-300 ms per sensor).
-  void begin(TwoWire& bus, int64_t nowUs);
-  // Call from loop() repeatedly: true when `out` holds a new measurement. Also performs the
-  // stale-data watchdog and the offline retry.
+  // Blocking, called once at boot before the ToF task exists (about 100-300 ms per sensor).
+  void begin(drivers::I2cBus& bus, int64_t nowUs);
+  // Called ONLY from the ToF task (core 1): true when `out` holds a new measurement. Also performs the
+  // stale-data watchdog and the offline retry. Every bus access is under the I2cBus mutex.
   bool poll(int64_t nowUs, lidar::TofSample& out);
-  // Force an XSHUT cycle + re-init of both sensors now (console command).
-  void requestReinit();
+  // Thread-safe: asks the ToF task to XSHUT-cycle + re-init both sensors (console command).
+  void requestReinit() { reinitReq_.store(true, std::memory_order_release); }
+  // Thread-safe (takes the device mutex; waits up to ~1 s if a re-init is running).
   // Change distance mode / timing budget / period of both sensors while running. On rejection the
   // previous setting is restored and `why` explains. Documented minimum budgets: 20 ms short, 33 ms medium/long.
   bool configure(const TofConfig& c, const char** why);
@@ -49,7 +56,7 @@ class TofArray {
 
   bool online(int i) const { return st_[i].online; }
   bool allOnline() const { return st_[0].online && st_[1].online; }
-  const TofStatus& status(int i) const { return st_[i]; }
+  TofStatus status(int i) const { return st_[i]; }  // a copy: the ToF task keeps updating the original
 
   static const char* rangeStatusName(uint8_t s);
 
@@ -59,8 +66,12 @@ class TofArray {
   TofConfig cfg_;
   void setXshut(int i, bool enabled);
   void markOffline(int i, int64_t nowUs);
+  void grace(int64_t nowUs);  // after a blocking init: other sensors were not polled meanwhile, restart their watchdogs
 
-  TwoWire* bus_ = nullptr;
+  drivers::I2cBus* bus_ = nullptr;
+  SemaphoreHandle_t devMtx_ = nullptr;  // guards dev_[] / cfg_ between poll() and configure()
+  std::atomic<bool> reinitReq_{false};
+  int64_t lastCheckUs_[cfg::kNumSensors] = {0, 0};
   VL53L1X* dev_[cfg::kNumSensors] = {nullptr, nullptr};
   TofStatus st_[cfg::kNumSensors];
   int64_t nextPollUs_[cfg::kNumSensors] = {0, 0};

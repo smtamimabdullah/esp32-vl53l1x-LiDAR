@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include <string>
+#include <thread>
 
 #include "config.h"
 #include "control/MotorControl.h"
@@ -14,6 +15,7 @@
 #include "core/Geometry.h"
 #include "core/PointCloud.h"
 #include "core/RotorTracker.h"
+#include "core/SpscRing.h"
 #include "io/CloudExporter.h"
 #include "io/CommandParser.h"
 #include "io/PointFrame.h"
@@ -571,6 +573,74 @@ static void testAttitude() {
   printf("  status line length %zu bytes\n", sn);
 }
 
+// Lock-free hand-off between two cores: every item arrives once, in order, with intact payload.
+static void testSpsc() {
+  struct Item { uint32_t seq; uint32_t chk[6]; };
+  static lidar::SpscRing<Item, 32> ring;
+  const uint32_t kN = 400000;
+  uint32_t bad = 0, got = 0, expect = 0, dropped = 0;
+  std::thread prod([&] {
+    for (uint32_t i = 0; i < kN;) {
+      Item it; it.seq = i;
+      for (auto& c : it.chk) c = i * 2654435761u;
+      if (ring.push(it)) ++i; else ++dropped, std::this_thread::yield();
+    }
+  });
+  while (got < kN) {
+    Item it;
+    if (!ring.pop(it)) { std::this_thread::yield(); continue; }
+    if (it.seq != expect) ++bad;
+    for (auto c : it.chk) if (c != it.seq * 2654435761u) ++bad;
+    ++expect; ++got;
+  }
+  prod.join();
+  CHECK(bad == 0, "spsc: %u corrupt/out-of-order items", bad);
+  CHECK(ring.size() == 0, "spsc: ring drained");
+  CHECK(ring.overruns() == dropped, "spsc: overrun counter %u vs %u", ring.overruns(), dropped);
+
+  // full ring refuses (and counts), never overwrites
+  lidar::SpscRing<int, 4> r4; int v = 0;
+  for (int i = 0; i < 4; ++i) CHECK(r4.push(i), "push %d", i);
+  CHECK(!r4.push(99) && r4.overruns() == 1, "full ring rejects");
+  for (int i = 0; i < 4; ++i) { CHECK(r4.pop(v) && v == i, "fifo %d", i); }
+
+  // byte ring: all-or-nothing messages, peek/consume partial drain, wrap-around
+  static lidar::SpscByteRing<64> br;
+  uint8_t m[40], o[64]; for (int i = 0; i < 40; ++i) m[i] = (uint8_t)i;
+  CHECK(br.write(m, 40) && br.freeBytes() == 24, "byte write");
+  CHECK(!br.write(m, 40) && br.droppedMsgs() == 1, "byte message does not fit -> dropped whole");
+  CHECK(br.peek(o, 10) == 10 && o[9] == 9, "peek");
+  br.consume(10);
+  CHECK(br.write(m, 30), "write wraps");
+  size_t n = br.peek(o, 64);
+  CHECK(n == 70 - 10 && o[0] == 10 && o[29] == 39 && o[30] == 0 && o[59] == 29, "wrap order n=%u", (unsigned)n);
+  // two-thread byte stream
+  static lidar::SpscByteRing<1024> bs;
+  const uint32_t kMsgs = 100000; uint32_t badB = 0;
+  std::thread bp([&] {
+    for (uint32_t i = 0; i < kMsgs;) {
+      uint8_t msg[5] = {(uint8_t)i, (uint8_t)(i >> 8), (uint8_t)(i >> 16), 0xA5, 0x5A};
+      if (bs.write(msg, 5)) ++i; else std::this_thread::yield();
+    }
+  });
+  uint32_t seen = 0; uint8_t buf[64]; uint8_t pend[5]; size_t np = 0;
+  while (seen < kMsgs) {
+    size_t k = bs.peek(buf, sizeof(buf));
+    if (!k) { std::this_thread::yield(); continue; }
+    bs.consume(k);
+    for (size_t j = 0; j < k; ++j) {
+      pend[np++] = buf[j];
+      if (np == 5) {
+        const uint32_t id = pend[0] | (pend[1] << 8) | (pend[2] << 16);
+        if (id != seen || pend[3] != 0xA5 || pend[4] != 0x5A) ++badB;
+        ++seen; np = 0;
+      }
+    }
+  }
+  bp.join();
+  CHECK(badB == 0, "byte stream: %u bad messages", badB);
+}
+
 int main() {
   testParser();
   testTextStream();
@@ -581,6 +651,7 @@ int main() {
   testEndToEnd(true);
   testEndToEnd(false, true);
   testAttitude();
+  testSpsc();
   printf(g_fail ? "\n%d CHECK(S) FAILED\n" : "\nALL TESTS PASSED\n", g_fail);
   return g_fail ? 1 : 0;
 }

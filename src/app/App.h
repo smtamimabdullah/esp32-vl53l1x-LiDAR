@@ -6,6 +6,7 @@
 #include "control/MotorControl.h"
 #include "core/PointCloud.h"
 #include "core/RotorTracker.h"
+#include "drivers/I2cBus.h"
 #include "drivers/MotorDriver.h"
 #include "drivers/ReedSwitch.h"
 #include "drivers/ServoActuator.h"
@@ -21,7 +22,8 @@ namespace app {
 
 // Owns every module and runs the cooperative (non-blocking) main loop:
 //   reed pulses -> rotor tracker -> elevation scanner / scan engine
-//   ToF samples -> scan engine -> point cloud / UART sinks
+//   ToF samples (ToF task, core 1, via lock-free ring) -> scan engine -> point cloud / UART sinks
+//   IMU + reed ISR (IO task, core 0), USB writes (TX task, core 0): see app/RtTasks.h
 //   motor controller -> PWM, console, status, paced export
 class App {
  public:
@@ -54,6 +56,9 @@ class App {
   drivers::ReedSwitch reed_;
   drivers::MotorDriver motorDrv_;
   drivers::ServoActuator servo_;
+  drivers::I2cBus busMain_;  // SDA/SCL of the ToF pair (and the IMU unless kImuSeparateBus)
+  drivers::I2cBus busImu_;   // only initialised when kImuSeparateBus
+  drivers::I2cBus& imuBus() { return cfg::kImuSeparateBus ? busImu_ : busMain_; }
   drivers::TofArray tof_;
   ImuHub imu_;
   io::UartStream uart_;

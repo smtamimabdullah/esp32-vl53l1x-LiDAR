@@ -1,5 +1,8 @@
 #include "app/App.h"
 
+#include "app/RtTasks.h"
+#include "io/TxPipe.h"
+
 #include <Wire.h>
 #include <esp_timer.h>
 #include <stdarg.h>
@@ -22,7 +25,7 @@ App::App()
       engine_(tracker_, elev_, cloud_, makeGeometry(), makeScanParams()) {}
 
 // ----------------------------------------------------------------------------- output helpers
-bool App::canPrint(size_t n) const { return !exporter_.active() && (size_t)Serial.availableForWrite() >= n; }
+bool App::canPrint(size_t n) const { return !exporter_.active() && io::tx::freeBytes() >= n; }
 
 void App::say(const char* fmt, ...) {
   char buf[240];
@@ -34,12 +37,12 @@ void App::say(const char* fmt, ...) {
   if ((size_t)n > sizeof(buf) - 2) n = sizeof(buf) - 2;
   buf[n++] = '\n';
   buf[n] = 0;
-  if (canPrint((size_t)n)) Serial.write((const uint8_t*)buf, (size_t)n);
+  if (canPrint((size_t)n)) io::tx::write((const uint8_t*)buf, (size_t)n);
 }
 
 void App::sayRaw(const char* s) {
   const size_t n = strlen(s);
-  if (canPrint(n)) Serial.write((const uint8_t*)s, n);
+  if (canPrint(n)) io::tx::write((const uint8_t*)s, n);
 }
 
 // ----------------------------------------------------------------------------- setup
@@ -50,8 +53,9 @@ void App::begin() {
   const uint32_t t0 = millis();
   while (!Serial && millis() - t0 < 2000) delay(10);
 
-  Wire.begin(cfg::kPinSda, cfg::kPinScl, cfg::kI2cClockHz);
-  Wire.setTimeOut(50);
+  rt::startTxTask();  // from now on say() only fills the TX ring; core 0 writes it to the USB
+  busMain_.begin(Wire, cfg::kPinSda, cfg::kPinScl, cfg::kI2cClockHz, cfg::kI2cTimeoutMs);
+  if (cfg::kImuSeparateBus) busImu_.begin(Wire1, cfg::kPinImuSda, cfg::kPinImuScl, cfg::kI2cClockHz, cfg::kI2cTimeoutMs);
 
   const int64_t now = esp_timer_get_time();
   motorDrv_.begin(cfg::kPinMotorPwm, cfg::kMotorLedcChannel, cfg::kMotorPwmHz, cfg::kMotorPwmBits);
@@ -67,13 +71,13 @@ void App::begin() {
 
   sayRaw("\n");
   say("=== ESP32-S3 rotating dual-VL53L1X LiDAR | X fwd, Y left, Z up | type 'help' ===");
-  tof_.begin(Wire, now);
+  tof_.begin(busMain_, now);
   for (int i = 0; i < cfg::kNumSensors; ++i) {
     say("ToF %c: %s (addr 0x%02X, FoV %.0f deg, mode %d, budget %u ms)", 'A' + i,
         tof_.online(i) ? "online" : "OFFLINE", cfg::kTofAddr[i], (double)cfg::kTofFovDeg, cfg::kTofDistanceMode,
         (unsigned)(cfg::kTofTimingBudgetUs / 1000));
   }
-  imu_.begin(Wire, now);
+  imu_.begin(imuBus(), now);
   if (!cfg::kEnableImu) say("IMU: disabled in config.h");
   else if (imu_.online())
     say("IMU: MPU6050 online at 0x%02X%s (needed for 'frame room')", cfg::kImuAddr,
@@ -85,7 +89,12 @@ void App::begin() {
       (unsigned)engine_.stepCount(), cfg::kEnableServos ? "on" : "off");
 
   elev_.begin(esp_timer_get_time());
-  reed_.begin(cfg::kPinReed, cfg::kReedDebounceUs, cfg::kReedFallingEdge);
+  // Sensors are initialised; hand them to their tasks. The IO task attaches the reed ISR from core 0.
+  const rt::Context ctx{&tof_, &imu_, &reed_};
+  if (!rt::startSensorTasks(ctx)) say("FATAL: sensor tasks could not be created");
+  for (uint32_t t = millis(); !rt::ioReady() && millis() - t < 500;) delay(1);
+  say("RT: ToF task core %d, IMU+reed ISR core %d, USB TX core %d | I2C %s", cfg::kTofTaskCore, cfg::kIoTaskCore,
+      cfg::kTxTaskCore, cfg::kImuSeparateBus ? "IMU on its own bus" : "shared bus, mutex + recovery");
   if (cfg::kMotorAutostart) motor_.enable(true, esp_timer_get_time());
   lastLoopUs_ = lastStatusUs_ = esp_timer_get_time();
 }
@@ -104,9 +113,10 @@ void App::pumpReed(int64_t now) {
 }
 
 void App::pumpTof(int64_t now) {
+  (void)now;
   lidar::TofSample s;
-  int guard = 4;  // bounded work per loop iteration
-  while (guard-- > 0 && tof_.poll(now, s)) engine_.onSample(s);
+  int guard = 16;  // bounded work per loop iteration; the ToF task fills the ring independently
+  while (guard-- > 0 && rt::tofRing().pop(s)) engine_.onSample(s);
 }
 
 void App::runMotor(int64_t now) {
@@ -162,10 +172,10 @@ void App::pumpExport() {
   if (!exporter_.active()) return;
   char line[256];
   for (int k = 0; k < 8; ++k) {
-    if (Serial.availableForWrite() < (int)sizeof(line) + 8) return;  // USB buffer full: continue next loop
+    if (io::tx::freeBytes() < sizeof(line) + 8) return;  // TX ring full: continue next loop
     const size_t n = exporter_.nextLine(line, sizeof(line));
     if (n == 0) return;
-    Serial.write((const uint8_t*)line, n);
+    io::tx::write((const uint8_t*)line, n);
   }
 }
 
@@ -203,6 +213,8 @@ void App::i2cScan() {
   char buf[200];
   size_t n = (size_t)snprintf(buf, sizeof(buf), "I2C devices:");
   int found = 0;
+  drivers::I2cBus::Guard lk(busMain_, cfg::kBusInitWaitMs);  // the ToF/IMU tasks use this bus too
+  if (!lk) { say("i2c scan: bus busy, try again"); return; }
   for (uint8_t a = 1; a < 127 && n < sizeof(buf) - 8; ++a) {
     Wire.beginTransmission(a);
     if (Wire.endTransmission() == 0) {
@@ -366,7 +378,7 @@ void App::execute(const Command& c, int64_t now) {
 
 // ----------------------------------------------------------------------------- status
 void App::printStatus(int64_t now) {
-  char buf[760];
+  char buf[1000];
   size_t n = 0;
   auto add = [&](const char* fmt, ...) {
     if (n >= sizeof(buf) - 2) return;
@@ -408,7 +420,15 @@ void App::printStatus(int64_t now) {
       (unsigned)cloud_.validCount(), (unsigned long)engine_.stats().validTotal, (unsigned long)reed_.isrCount(),
       (unsigned long)reed_.bounceCount(), engine_.headingFlipped() ? "ON" : "off", (unsigned long)maxLoopUs_);
   maxLoopUs_ = 0;
-  if (canPrint(n)) Serial.write((const uint8_t*)buf, n);
+  const rt::Stats& rs = rt::stats();
+  add("          RT   tof-task gap max %lu us, io-task gap max %lu us, imu %.0f Hz (skips %lu) | ring overruns %lu, late drops %lu/%lu | i2c recoveries %lu, lock timeouts %lu | tx drops %lu\n",
+      (unsigned long)rs.tofMaxGapUs, (unsigned long)rs.ioMaxGapUs, (double)imu_.rateHz(), (unsigned long)imu_.driver().busSkips(),
+      (unsigned long)rt::tofRing().overruns(), (unsigned long)tof_.status(0).lateDrops, (unsigned long)tof_.status(1).lateDrops,
+      (unsigned long)(busMain_.recoveries() + (cfg::kImuSeparateBus ? busImu_.recoveries() : 0)),
+      (unsigned long)(busMain_.lockTimeouts() + (cfg::kImuSeparateBus ? busImu_.lockTimeouts() : 0)),
+      (unsigned long)io::tx::droppedMessages());
+  rt::clearStats();
+  if (canPrint(n)) io::tx::write((const uint8_t*)buf, n);
 }
 
 void App::emitStatusLine(int64_t now) {
@@ -472,7 +492,7 @@ void App::emitStatusLine(int64_t now) {
   s.imuHz = imu_.rateHz();
   char buf[768];
   const size_t n = lidar::formatStatusLine(s, buf, sizeof(buf));
-  if (n > 0 && canPrint(n)) Serial.write((const uint8_t*)buf, n);
+  if (n > 0 && canPrint(n)) io::tx::write((const uint8_t*)buf, n);
 }
 
 // ----------------------------------------------------------------------------- loop
@@ -483,7 +503,7 @@ void App::update() {
   if (dt > 0 && (uint32_t)dt > maxLoopUs_) maxLoopUs_ = (uint32_t)dt;
 
   pumpReed(now);            // 1) timestamped reed pulses first: rotor phase must be current
-  imu_.update(now);         //    base attitude history (room-frame mode)
+  //                        (IMU attitude history is produced by the IO task on core 0)
   elev_.update(now);        // 2) servo slew / settling state machine
   pumpTof(now);             // 3) ToF samples are fused with the phase interpolated at their own timestamp
   runMotor(now);            // 4) speed control

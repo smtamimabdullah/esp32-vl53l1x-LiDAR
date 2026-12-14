@@ -149,6 +149,30 @@ constexpr float    kImuKp = 2.0f;               // Mahony gains
 constexpr float    kImuKi = 0.02f;
 constexpr float    kImuAccelGate = 0.25f;       // ignore the accelerometer when | |a| - 1 g | is larger
 
+// ---- Real-time architecture (dual core) --------------------------------------------------------
+// Core 1 = Arduino loopTask (app logic, scan engine) + ToF acquisition task.  Core 0 = IMU task, reed ISR, USB TX task.
+constexpr int      kTofTaskCore = 1;            // [ASSUMED] ToF polling, preempts loopTask (priority 1)
+constexpr int      kIoTaskCore = 0;             // IMU polling + reed GPIO ISR (the ISR is attached from this core)
+constexpr int      kTxTaskCore = 0;             // USB CDC writer
+constexpr int      kTofTaskPrio = 3;
+constexpr int      kIoTaskPrio = 3;
+constexpr int      kTxTaskPrio = 2;
+constexpr uint32_t kTofTaskStack = 6144;        // bytes; VL53L1X init + Wire need headroom
+constexpr uint32_t kIoTaskStack = 4096;
+constexpr uint32_t kTxTaskStack = 3072;
+constexpr size_t   kTxPipeBytes = 8192;         // power of two; outgoing serial bytes buffered in RAM
+constexpr size_t   kTofRingDepth = 32;          // power of two; ToF samples between the ToF task and the loop
+constexpr uint16_t kI2cTimeoutMs = 20;          // Wire.setTimeOut(): a hung transfer is abandoned after this
+constexpr uint32_t kI2cRecoverMinGapMs = 200;   // minimum spacing between two bus recoveries
+constexpr uint32_t kBusWaitMs = 4;              // max wait for the I2C mutex per ToF read / IMU burst
+constexpr uint32_t kBusInitWaitMs = 400;        // max wait for the I2C mutex while (re)initialising a sensor
+constexpr uint32_t kTofMaxPollGapUs = 8000;     // [ASSUMED] a sample found after a longer polling gap has an uncertain timestamp -> dropped
+// Optional second I2C controller (Wire1) for the MPU6050 only. OFF by default: it needs rewiring and free GPIOs.
+constexpr bool     kImuSeparateBus = false;
+constexpr int      kPinImuSda = -1;             // set both (and kImuSeparateBus = true) only if you rewire the IMU
+constexpr int      kPinImuScl = -1;
+static_assert(!kImuSeparateBus || (kPinImuSda >= 0 && kPinImuScl >= 0), "kImuSeparateBus needs kPinImuSda / kPinImuScl");
+
 // ---- Future Raspberry Pi link (binary point stream on UART1) ---------------------------------
 constexpr bool     kEnableUartStream = false;
 constexpr uint32_t kUartBaud = 921600;

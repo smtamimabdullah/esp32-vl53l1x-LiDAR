@@ -26,7 +26,8 @@ stream reserved for a Raspberry Pi Zero 2 W.
 Host-side unit/simulation tests (no hardware, plain g++):
 ```
 g++ -std=c++17 -Wall -Wextra -Isrc test/host/host_tests.cpp src/core/*.cpp src/control/*.cpp \
-    src/scan/*.cpp src/io/CloudExporter.cpp src/io/PointFrame.cpp src/io/CommandParser.cpp -o host_tests && ./host_tests
+    src/scan/*.cpp src/io/CloudExporter.cpp src/io/PointFrame.cpp src/io/CommandParser.cpp src/io/TextStream.cpp \
+    -pthread -o host_tests && ./host_tests
 ```
 
 ## 2. Pinout (confirmed, not changed)
@@ -246,3 +247,21 @@ Stream format (plain text, also visible in any serial monitor):
 **Verification status.** Host tests cover the quaternion maths, filter convergence (0.34 degree tilt error with a 0.3 deg/s gyro bias), timestamp interpolation, calibration rejection, the room-frame transform in the full scan pipeline (points checked against room walls after undoing a moving attitude) and the dropped-points behaviour. The driver was compiled against Arduino stubs only: it has not run on a real MPU6050, so check `imu` after flashing (WHO_AM_I must read 0x68, rate near 200 Hz).
 * **Capture view diagnostics:** the view bar shows `capture: N pts, L layer(s), el span X°, sphere Y%` for the stored capture. The "flat" banner now judges the data being displayed (the capture in capture mode), and says why a capture is flat: *Free capture* holds one elevation, so in the vehicle frame it is a single ring by design; use *Capture scan* (elevation steps), `elev`, or the room frame while rotating the hub. An empty capture shows a hint, and if no scan points arrive within 4 s of a capture request the panel says whether the rotor is unlocked, the board did not start the scan, or no valid ToF readings arrive.
 
+
+## 12. Real-time architecture (dual core, bus protection)
+
+| Core | Task (priority) | Does |
+|---|---|---|
+| 1 | `loopTask` (1) | scan engine, rotor tracker, motor loop, console; consumes the ToF ring |
+| 1 | `lidar_tof` (3) | VL53L1X polling + timestamps -> lock-free ring (`rt::tofRing()`) |
+| 0 | `lidar_io` (3) | attaches the reed GPIO ISR (so the ISR runs on core 0), polls the MPU6050, runs the attitude filter |
+| 0 | `lidar_tx` (2) | the only writer to the USB CDC; drains the `io::tx` byte ring |
+
+* **I2C**: `drivers::I2cBus` = FreeRTOS mutex around whole transactions (bounded waits: `kBusWaitMs`, `kBusInitWaitMs`), `Wire.setTimeOut(kI2cTimeoutMs)`, and bus recovery (9 SCL pulses + STOP + peripheral restart, rate limited) after 3 consecutive errors. Failing to get the mutex is a *skipped sample*, never a device error, so one sensor's slow init can no longer mark the other offline.
+* **ToF fixes**: the stale watchdog no longer fires on the sensor that merely was not looked at while the other one initialised; samples found after a polling gap > `kTofMaxPollGapUs` are dropped (their timestamp, hence azimuth, would be wrong); `requestReinit()` and `configure()` are thread-safe.
+* **IMU**: `ImuHub::update()` runs only on the IO task; the loop reads a spinlock-protected snapshot and a locked attitude history. `imu cal` / `imu zero` are request flags executed by the IO task.
+* **Serial**: nothing in the acquisition path touches USB any more; a slow or absent PC only fills the 8 KB TX ring (messages are dropped whole, counted in `tx drops`).
+* **Diagnostics**: the monitor status gains an `RT` line (task wake-up gaps, IMU rate, ring overruns, late drops, bus recoveries, lock timeouts, TX drops). The `@S` / `@P` protocol is unchanged.
+* **Optional**: `kImuSeparateBus` (+ `kPinImuSda` / `kPinImuScl`) moves the MPU6050 to `Wire1`; OFF by default because it needs rewiring. Your confirmed GPIOs are untouched.
+* RAM cost: about 8 KB TX ring + 1.4 KB ToF ring + 13 KB task stacks.
+* Not verified on hardware; the stack sizes and task priorities in `config.h` are [ASSUMED] starting values. The `RT` line shows whether the gaps stay small.

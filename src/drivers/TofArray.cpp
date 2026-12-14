@@ -8,10 +8,11 @@ namespace drivers {
 static_assert(cfg::kTofPeriodMs * 1000UL >= cfg::kTofTimingBudgetUs, "ToF period must be >= timing budget");
 static_assert(cfg::kTofDistanceMode >= 0 && cfg::kTofDistanceMode <= 2, "distance mode 0..2");
 
-TofArray::TofArray() {}
+TofArray::TofArray() { devMtx_ = xSemaphoreCreateMutex(); }
 
 TofArray::~TofArray() {
   for (auto* d : dev_) delete d;
+  if (devMtx_) vSemaphoreDelete(devMtx_);
 }
 
 void TofArray::setXshut(int i, bool enabled) {
@@ -29,7 +30,7 @@ void TofArray::setXshut(int i, bool enabled) {
   }
 }
 
-void TofArray::begin(TwoWire& bus, int64_t nowUs) {
+void TofArray::begin(drivers::I2cBus& bus, int64_t nowUs) {
   bus_ = &bus;
   for (int i = 0; i < cfg::kNumSensors; ++i) setXshut(i, false);  // both in reset: no address clash
   delay(10);
@@ -43,35 +44,57 @@ bool TofArray::initOne(int i, int64_t nowUs) {
   st_[i].inits++;
   st_[i].online = false;
   setXshut(i, false);  // clean power-up, the other sensor keeps running at its own address
-  delay(5);
+  delay(5);            // (bus is NOT held during the waits: the IMU keeps sampling)
   delete dev_[i];
   dev_[i] = new VL53L1X();  // library address field is private: a fresh object starts at 0x29
   VL53L1X& d = *dev_[i];
   setXshut(i, true);
   delay(10);
-  d.setBus(bus_);
-  d.setTimeout(100);
 
-  bool ok = d.init();               // at the default address 0x29
-  if (ok) {
-    d.setAddress(cfg::kTofAddr[i]);  // move to 0x30 / 0x31
-    bus_->beginTransmission(cfg::kTofAddr[i]);
-    ok = (bus_->endTransmission() == 0);
+  bool ok = false;
+  {
+    I2cBus::Guard g(*bus_, cfg::kBusInitWaitMs);  // init is ~100 ms of back-to-back transfers: one owner
+    if (g) {
+      TwoWire& w = bus_->wire();
+      d.setBus(&w);
+      d.setTimeout(100);
+      ok = d.init();                  // at the default address 0x29
+      if (ok) {
+        d.setAddress(cfg::kTofAddr[i]);  // move to 0x30 / 0x31
+        w.beginTransmission(cfg::kTofAddr[i]);
+        ok = (w.endTransmission() == 0);
+      }
+      if (ok) ok = d.setDistanceMode(static_cast<VL53L1X::DistanceMode>(cfg_.mode));
+      if (ok) ok = d.setMeasurementTimingBudget(cfg_.budgetUs);
+      // NOTE: setROISize() is deliberately never called -> full 16x16 SPAD array = native 27 deg FoV.
+      if (ok) d.startContinuous(cfg_.periodMs);
+      else bus_->recover();  // a half-finished init may have left the bus in a bad state
+    } else {
+      st_[i].busSkips++;
+    }
   }
-  if (ok) ok = d.setDistanceMode(static_cast<VL53L1X::DistanceMode>(cfg_.mode));
-  if (ok) ok = d.setMeasurementTimingBudget(cfg_.budgetUs);
-  // NOTE: setROISize() is deliberately never called -> full 16x16 SPAD array = native 27 deg FoV.
   if (!ok) {
     setXshut(i, false);  // keep a failed sensor in reset so it cannot collide on 0x29
     st_[i].initFailures++;
     return false;
   }
-  d.startContinuous(cfg_.periodMs);
+  const int64_t t = esp_timer_get_time();
   st_[i].online = true;
-  st_[i].lastDataUs = nowUs;
+  st_[i].lastDataUs = t;
+  lastCheckUs_[i] = t;
   nextPollUs_[i] = 0;
   consecErr_[i] = 0;
+  (void)nowUs;
   return true;
+}
+
+void TofArray::grace(int64_t nowUs) {
+  for (int i = 0; i < cfg::kNumSensors; ++i) {
+    if (st_[i].online) {
+      st_[i].lastDataUs = nowUs;  // the sensor kept measuring, we just could not look: not a stale sensor
+      lastCheckUs_[i] = nowUs;
+    }
+  }
 }
 
 void TofArray::markOffline(int i, int64_t nowUs) {
@@ -81,6 +104,8 @@ void TofArray::markOffline(int i, int64_t nowUs) {
 }
 
 bool TofArray::applyTo(int i, const TofConfig& c) {
+  I2cBus::Guard g(*bus_, cfg::kBusInitWaitMs);
+  if (!g) return false;
   VL53L1X& d = *dev_[i];
   d.stopContinuous();
   // setDistanceMode() re-applies the old budget internally (result ignored), then the wanted budget is set and checked.
@@ -103,6 +128,11 @@ bool TofArray::configure(const TofConfig& c, const char** why) {
     if (why) *why = msg;
     return false;
   }
+  if (xSemaphoreTake(devMtx_, pdMS_TO_TICKS(1000)) != pdTRUE) {
+    if (why) *why = "ToF task busy (re-initialising a sensor), try again";
+    return false;
+  }
+  struct Rel { SemaphoreHandle_t m; ~Rel() { xSemaphoreGive(m); } } rel{devMtx_};
   bool ok = true;
   for (int i = 0; i < cfg::kNumSensors; ++i) {
     if (st_[i].online) ok = applyTo(i, c) && ok;
@@ -118,21 +148,27 @@ bool TofArray::configure(const TofConfig& c, const char** why) {
   return true;
 }
 
-void TofArray::requestReinit() {
-  for (int i = 0; i < cfg::kNumSensors; ++i) {
-    st_[i].online = false;
-    nextRetryUs_[i] = 0;
-  }
-}
-
 bool TofArray::poll(int64_t now, lidar::TofSample& out) {
+  if (xSemaphoreTake(devMtx_, 0) != pdTRUE) return false;  // configure() is running: try again next tick
+  struct Rel { SemaphoreHandle_t m; ~Rel() { xSemaphoreGive(m); } } rel{devMtx_};
+
+  if (reinitReq_.exchange(false, std::memory_order_acq_rel)) {
+    for (int i = 0; i < cfg::kNumSensors; ++i) {
+      st_[i].online = false;
+      nextRetryUs_[i] = 0;
+    }
+  }
+
   for (int i = 0; i < cfg::kNumSensors; ++i) {
     if (!st_[i].online) {
       if (now >= nextRetryUs_[i]) {
-        if (!initOne(i, now)) nextRetryUs_[i] = esp_timer_get_time() + (int64_t)cfg::kTofRetryMs * 1000;
+        const bool ok = initOne(i, now);
+        now = esp_timer_get_time();  // init blocked for 100-300 ms: `now` is stale
+        if (!ok) nextRetryUs_[i] = now + (int64_t)cfg::kTofRetryMs * 1000;
+        grace(now);  // the OTHER sensor must not be declared stale because of this init
       }
     } else if (now - st_[i].lastDataUs > (int64_t)cfg::kTofStaleMs * 1000) {
-      markOffline(i, now);  // watchdog: the sensor stopped delivering
+      markOffline(i, now);  // watchdog: this sensor really stopped delivering
     }
   }
 
@@ -140,10 +176,20 @@ bool TofArray::poll(int64_t now, lidar::TofSample& out) {
     if (!st_[i].online || now < nextPollUs_[i]) continue;
     nextPollUs_[i] = now + (int64_t)cfg::kTofPollIntervalUs;
     VL53L1X& d = *dev_[i];
+
+    I2cBus::Guard g(*bus_, cfg::kBusWaitMs);
+    if (!g) {  // the IMU (or a recovery) owns the bus right now: not a sensor error
+      st_[i].busSkips++;
+      continue;
+    }
+    const int64_t tCheck = esp_timer_get_time();
+    const int64_t gap = tCheck - lastCheckUs_[i];
+    lastCheckUs_[i] = tCheck;
     if (!d.dataReady()) {
-      if (d.last_status != 0 && ++consecErr_[i] >= 5) {
+      if (d.last_status != 0) {
         st_[i].i2cErrors++;
-        markOffline(i, now);
+        if (++consecErr_[i] == 3) bus_->recover();
+        if (consecErr_[i] >= 5) markOffline(i, tCheck);
       }
       continue;
     }
@@ -151,10 +197,16 @@ bool TofArray::poll(int64_t now, lidar::TofSample& out) {
     d.read(false);
     if (d.last_status != 0) {
       st_[i].i2cErrors++;
-      if (++consecErr_[i] >= 5) markOffline(i, tReady);
+      if (++consecErr_[i] == 3) bus_->recover();
+      if (consecErr_[i] >= 5) markOffline(i, tReady);
       continue;
     }
     consecErr_[i] = 0;
+    st_[i].lastDataUs = tReady;  // the sensor is alive even if the sample is discarded below
+    if (gap > (int64_t)cfg::kTofMaxPollGapUs) {
+      st_[i].lateDrops++;  // found after a long polling gap: its true ready time is unknown, so its azimuth would be wrong
+      continue;
+    }
 
     const auto& r = d.ranging_data;
     lidar::TofSample s;
@@ -170,7 +222,6 @@ bool TofArray::poll(int64_t now, lidar::TofSample& out) {
 
     st_[i].samples++;
     if (s.valid) st_[i].valid++;
-    st_[i].lastDataUs = tReady;
     st_[i].last = s;
     out = s;
     return true;
