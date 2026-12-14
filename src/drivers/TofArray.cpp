@@ -164,7 +164,11 @@ bool TofArray::poll(int64_t now, lidar::TofSample& out) {
       if (now >= nextRetryUs_[i]) {
         const bool ok = initOne(i, now);
         now = esp_timer_get_time();  // init blocked for 100-300 ms: `now` is stale
-        if (!ok) nextRetryUs_[i] = now + (int64_t)cfg::kTofRetryMs * 1000;
+        if (ok) retryMs_[i] = cfg::kTofRetryMs;
+        else {  // back off: a missing sensor must not block the streaming one (and the IMU) every 2 s
+          nextRetryUs_[i] = now + (int64_t)retryMs_[i] * 1000;
+          retryMs_[i] = retryMs_[i] * 2 > cfg::kTofRetryMaxMs ? cfg::kTofRetryMaxMs : retryMs_[i] * 2;
+        }
         grace(now);  // the OTHER sensor must not be declared stale because of this init
       }
     } else if (now - st_[i].lastDataUs > (int64_t)cfg::kTofStaleMs * 1000) {
@@ -223,6 +227,10 @@ bool TofArray::poll(int64_t now, lidar::TofSample& out) {
     st_[i].samples++;
     if (s.valid) st_[i].valid++;
     st_[i].last = s;
+    // Continuous mode delivers exactly one result per period: leave this sensor (and the bus) alone until
+    // shortly before the next one is due. The IMU and the other sensor get the bus in between.
+    nextPollUs_[i] = tReady + (int64_t)cfg_.periodMs * 1000 - (int64_t)cfg::kTofEarlyWakeUs;
+    lastCheckUs_[i] = nextPollUs_[i];  // nothing can be missed before that: keeps the late-sample rule honest
     out = s;
     return true;
   }

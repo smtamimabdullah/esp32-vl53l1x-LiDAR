@@ -273,3 +273,8 @@ Stream format (plain text, also visible in any serial monitor):
 
 ## 14. Fast attitude line
 With the stream on and the IMU online the firmware sends `@Q,t,qw,qx,qy,qz` every `kAttitudePeriodMs` (40 ms, 25 Hz, about 1.2 KB/s). The 500 ms `@S` line used to be the only carrier of the attitude, so the GUI hub model and roll/pitch/yaw updated just twice a second. Unknown lines are ignored by older GUIs. The monitor's `RT` line shows the real IMU rate (`imu .. Hz`) and `skips`.
+
+## 15. Fixed sensor pitch, auto room frame, lower bus load
+* `kSensorMountElevDeg = {+11, 0}` ([ASSUMED] 11 deg, set your measured value): fixed mounting pitch added to the servo elevation of each sensor in every ray (and so in `az/el`, `@P` and the exports). Not subject to `kAxisLimitDeg`.
+* `kAutoRoomFrame = true`: once the IMU is ready the firmware switches to the ROOM frame, the only frame in which pitch/roll rotate the cloud. `frame vehicle` overrides it.
+* After each sample a sensor is left alone until `kTofEarlyWakeUs` before the next one is due; a missing sensor is retried with back-off (2 s .. 30 s). `kImuHoldUs` / `kImuMaxDtS` make the attitude survive short bus stalls.

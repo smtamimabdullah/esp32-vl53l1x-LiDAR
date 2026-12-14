@@ -14,7 +14,10 @@ lidar::AttitudeParams makeParams() {
 }
 }  // namespace
 
-ImuHub::ImuHub() : filter_(makeParams()) { locked_.h = this; }
+ImuHub::ImuHub() : filter_(makeParams()) {
+  locked_.h = this;
+  hist_.setHoldUs(cfg::kImuHoldUs);
+}
 
 bool ImuHub::LockedSource::attitudeAt(int64_t tUs, lidar::Quat& out) const {
   portENTER_CRITICAL(&h->mux_);
@@ -91,7 +94,7 @@ void ImuHub::update(int64_t now) {
     const int64_t tSample = s.tUs - (int64_t)cfg::kImuLatencyUs;
     float dt = lastT_ ? (float)(s.tUs - lastT_) * 1e-6f : 0.f;
     lastT_ = s.tUs;
-    if (dt <= 0.f || dt > 0.05f) {
+    if (dt <= 0.f || dt > cfg::kImuMaxDtS) {
       if (!filter_.initialised()) filter_.initFromAccel(s.a[0], s.a[1], s.a[2]);
       continue;
     }

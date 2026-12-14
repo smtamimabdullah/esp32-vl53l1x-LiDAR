@@ -30,7 +30,8 @@ float wrap360(float deg) {
 
 Ray makeRay(const GeometryParams& g, int s, float rotorAzDeg, const float axisDeg[2]) {
   const float az = rotorAzDeg * kDeg2Rad;
-  const float el = (g.model == ElevationModel::PerSensor ? axisDeg[s] : 0.f) * kDeg2Rad;
+  // fixed mounting pitch always applies; the servo adds to it per sensor (PerSensor) or tilts the whole head (HeadTilt)
+  const float el = ((g.model == ElevationModel::PerSensor ? axisDeg[s] : 0.f) + g.mountElDeg[s]) * kDeg2Rad;
   Vec3 d{cosf(el) * cosf(az), cosf(el) * sinf(az), sinf(el)};
   Vec3 o{g.radialM[s] * cosf(az), g.radialM[s] * sinf(az), g.zM[s]};
   if (g.model == ElevationModel::HeadTilt) {

@@ -641,6 +641,23 @@ static void testSpsc() {
   CHECK(badB == 0, "byte stream: %u bad messages", badB);
 }
 
+// Fixed mounting pitch of ToF-A (+11 deg) must lift its rays; B stays level; the servo adds on top.
+static void testMountElevation() {
+  lidar::GeometryParams g;
+  g.mountElDeg[0] = 11.f;
+  const float ax0[2] = {0.f, 0.f}, ax5[2] = {5.f, 0.f};
+  lidar::Ray a = lidar::makeRay(g, 0, 0.f, ax0), b = lidar::makeRay(g, 1, 180.f, ax0);
+  CHECK(fabsf(a.elDeg - 11.f) < 0.01f, "A elevation %f", a.elDeg);
+  CHECK(fabsf(b.elDeg) < 0.01f, "B elevation %f", b.elDeg);
+  lidar::Vec3 p = lidar::pointAlongRay(a, 2.f);
+  CHECK(fabsf(p.z - 2.f * sinf(11.f * 0.0174533f)) < 1e-3f, "A point z %f", p.z);
+  CHECK(fabsf(lidar::makeRay(g, 0, 90.f, ax5).elDeg - 16.f) < 0.01f, "servo adds to mount pitch");
+  g.model = lidar::ElevationModel::HeadTilt;
+  CHECK(fabsf(lidar::makeRay(g, 0, 0.f, ax0).elDeg - 11.f) < 0.01f, "mount pitch in head-tilt model");
+  // the app config really carries it
+  CHECK(cfg::kSensorMountElevDeg[0] >= 10.f && cfg::kSensorMountElevDeg[0] <= 12.f, "config A mount elevation");
+}
+
 int main() {
   testParser();
   testTextStream();
@@ -652,6 +669,7 @@ int main() {
   testEndToEnd(false, true);
   testAttitude();
   testSpsc();
+  testMountElevation();
   printf(g_fail ? "\n%d CHECK(S) FAILED\n" : "\nALL TESTS PASSED\n", g_fail);
   return g_fail ? 1 : 0;
 }

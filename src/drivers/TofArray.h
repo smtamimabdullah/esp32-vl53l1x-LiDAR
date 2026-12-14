@@ -77,6 +77,7 @@ class TofArray {
   int64_t nextPollUs_[cfg::kNumSensors] = {0, 0};
   int64_t nextRetryUs_[cfg::kNumSensors] = {0, 0};
   uint8_t consecErr_[cfg::kNumSensors] = {0, 0};
+  uint32_t retryMs_[cfg::kNumSensors] = {cfg::kTofRetryMs, cfg::kTofRetryMs};
 };
 
 }  // namespace drivers

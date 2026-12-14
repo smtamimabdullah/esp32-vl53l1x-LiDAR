@@ -87,6 +87,7 @@ class App {
   int64_t lastLoopUs_ = 0;
   int64_t lastRampUs_ = 0;
   int64_t lastAttUs_ = 0;
+  bool frameUserSet_ = false;
   float rampedDuty_ = 0.f;
   uint32_t maxLoopUs_ = 0;
   char line_[96];

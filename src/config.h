@@ -43,7 +43,9 @@ constexpr uint16_t kMinValidRangeMm = 40;       // [ASSUMED]
 constexpr uint16_t kMaxValidRangeMm = 3600;     // [ASSUMED]
 constexpr float    kMinSignalMcps = 0.0f;       // [ASSUMED] 0 = disabled; raise to reject weak returns
 constexpr uint32_t kTofStaleMs = 500;           // no data for this long -> re-initialise that sensor
-constexpr uint32_t kTofRetryMs = 2000;          // retry interval for an offline sensor
+constexpr uint32_t kTofRetryMs = 2000;          // first retry interval for an offline sensor
+constexpr uint32_t kTofRetryMaxMs = 30000;      // retries back off (x2) up to this: a dead sensor must not keep stealing the bus every 2 s
+constexpr uint32_t kTofEarlyWakeUs = 8000;      // after a sample, do not touch that sensor again until period - this (about 90 % less bus traffic)
 constexpr bool     kRequireBothSensors = true;  // a scan needs both sensors for 360 deg coverage
 constexpr bool     kStoreInvalidPoints = false; // true: keep invalid readings in the cloud (valid=0)
 
@@ -92,6 +94,7 @@ constexpr float kRotorAxisXM = 0.0f;            // [ASSUMED] rotor axis position
 constexpr float kRotorAxisYM = 0.0f;
 constexpr float kRotorAxisZM = 0.0f;
 constexpr float kSensorRadialM[kNumSensors] = {0.0f, 0.0f};  // [ASSUMED] axis -> sensor window distance (m) - MEASURE
+constexpr float kSensorMountElevDeg[kNumSensors] = {11.0f, 0.0f};  // [ASSUMED 11 deg; you measured +10..+12] FIXED mounting pitch of each ToF (+ = beam tilted up). Added to the servo elevation in every ray; A = +11, B = level
 constexpr float kSensorZM[kNumSensors] = {0.0f, 0.0f};       // [ASSUMED] sensor height above rotor-axis origin (m)
 constexpr float kSensorRangeBiasMm[kNumSensors] = {0.0f, 0.0f}; // [ASSUMED] range calibration offset per sensor
 
@@ -149,6 +152,9 @@ constexpr int      kImuCalSamples = 300;
 constexpr float    kImuCalMaxRangeDps = 2.5f;   // reject the calibration if the gyro moved more than this
 constexpr float    kImuKp = 2.0f;               // Mahony gains
 constexpr float    kImuKi = 0.02f;
+constexpr uint32_t kImuHoldUs = 80000;          // newest attitude may stand in for a ToF sample up to this old (was 40 ms: any short bus stall blanked the cloud)
+constexpr float    kImuMaxDtS = 0.25f;          // longest gap the filter still integrates over (was 50 ms: a stall lost the rotation)
+constexpr bool     kAutoRoomFrame = true;       // switch to the gravity-aligned ROOM frame as soon as the IMU is ready, so pitch/roll rotate the cloud. "frame vehicle" overrides
 constexpr float    kImuAccelGate = 0.25f;       // ignore the accelerometer when | |a| - 1 g | is larger
 
 // ---- Real-time architecture (dual core) --------------------------------------------------------
@@ -159,8 +165,8 @@ constexpr int      kTxTaskCore = 0;             // USB CDC writer
 constexpr int      kTofTaskPrio = 3;
 constexpr int      kIoTaskPrio = 3;
 constexpr int      kTxTaskPrio = 2;
-constexpr uint32_t kTofTaskStack = 6144;        // bytes; VL53L1X init + Wire need headroom
-constexpr uint32_t kIoTaskStack = 4096;
+constexpr uint32_t kTofTaskStack = 8192;        // bytes; VL53L1X init + Wire need headroom
+constexpr uint32_t kIoTaskStack = 6144;
 constexpr uint32_t kTxTaskStack = 3072;
 constexpr size_t   kTxPipeBytes = 8192;         // power of two; outgoing serial bytes buffered in RAM
 constexpr size_t   kTofRingDepth = 32;          // power of two; ToF samples between the ToF task and the loop

@@ -18,6 +18,7 @@ inline lidar::GeometryParams makeGeometry() {
     g.zM[i] = cfg::kSensorZM[i];
     g.rangeBiasMm[i] = cfg::kSensorRangeBiasMm[i];
     g.mountAzDeg[i] = cfg::kSensorMountAzDeg[i];
+    g.mountElDeg[i] = cfg::kSensorMountElevDeg[i];
   }
   g.reedAzDeg = cfg::kReedAzimuthDeg;
   g.rotDir = cfg::kRotationDir >= 0 ? +1 : -1;

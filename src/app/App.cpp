@@ -343,6 +343,7 @@ void App::execute(const Command& c, int64_t now) {
         say("frame room refused: IMU %s", !imu_.online() ? "offline (check wiring, try 'i2c' and 'imu')" : "still calibrating, wait 2 s");
         break;
       }
+      frameUserSet_ = true;  // an explicit choice always wins over kAutoRoomFrame
       engine_.setRoomFrame(c.flag);
       cloud_.clear();
       say("frame = %s%s (stored cloud cleared)", c.flag ? "ROOM (gravity aligned)" : "vehicle",
@@ -555,6 +556,12 @@ void App::update() {
   lastLoopUs_ = now;
   if (dt > 0 && (uint32_t)dt > maxLoopUs_) maxLoopUs_ = (uint32_t)dt;
 
+  if (cfg::kAutoRoomFrame && !frameUserSet_ && !engine_.roomFrame() && imu_.ready() &&
+      engine_.state() != ScanEngine::State::Scanning) {
+    engine_.setRoomFrame(true);  // pitch/roll only rotate the cloud in the room frame
+    cloud_.clear();
+    say("frame = ROOM (auto, IMU ready): pitch/roll now rotate the cloud. 'frame vehicle' switches back");
+  }
   pumpReed(now);            // 1) timestamped reed pulses first: rotor phase must be current
   //                        (IMU attitude history is produced by the IO task on core 0)
   elev_.update(now);        // 2) servo slew / settling state machine
