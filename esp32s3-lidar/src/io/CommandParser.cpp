@@ -91,10 +91,43 @@ bool parseCommand(const char* line, Command& c) {
     c.nValues = 1;
     return true;
   }
+  if (eq(cmd, "pwm")) {  // raw 8-bit style scale 0..255, mapped onto the same manual duty path as "duty"
+    c.type = Command::Type::Duty;
+    if (n >= 2 && eq(tok[1], "auto")) { c.flag = true; return true; }
+    if (n < 2 || !parseFloat(tok[1], c.values[0]) || c.values[0] < 0.f || c.values[0] > 255.f)
+      return fail(c, "usage: pwm <0..255> | pwm auto");
+    c.values[0] = c.values[0] * (100.f / 255.f);  // percent
+    c.nValues = 1;
+    return true;
+  }
   if (eq(cmd, "scan")) {
     if (n == 1 || eq(tok[1], "start")) { c.type = Command::Type::ScanStart; return true; }
     if (eq(tok[1], "stop")) { c.type = Command::Type::ScanStop; return true; }
-    return fail(c, "usage: scan [start|stop]");
+    if (eq(tok[1], "free")) {  // endless single-elevation scan, ended by "scan stop"
+      c.type = Command::Type::ScanStart;
+      c.flag = true;
+      c.values[0] = 0.f;
+      c.nValues = 1;
+      if (n >= 3 && (!parseFloat(tok[2], c.values[0]) || c.values[0] < -45.f || c.values[0] > 45.f))
+        return fail(c, "usage: scan free [elevation -45..45]");
+      return true;
+    }
+    return fail(c, "usage: scan [start|stop|free [deg]]");
+  }
+  if (eq(cmd, "frame")) {
+    c.type = Command::Type::Frame;
+    if (n >= 2 && eq(tok[1], "room")) { c.flag = true; return true; }
+    if (n >= 2 && eq(tok[1], "vehicle")) { c.flag = false; return true; }
+    return fail(c, "usage: frame vehicle|room");
+  }
+  if (eq(cmd, "imu")) {
+    c.type = Command::Type::Imu;
+    c.nValues = 1;
+    c.values[0] = 0.f;  // 0 status, 1 cal, 2 zero
+    if (n == 1 || eq(tok[1], "status")) return true;
+    if (eq(tok[1], "cal")) { c.values[0] = 1.f; return true; }
+    if (eq(tok[1], "zero")) { c.values[0] = 2.f; return true; }
+    return fail(c, "usage: imu [status|cal|zero]");
   }
   if (eq(cmd, "steps")) {
     c.type = Command::Type::Steps;
@@ -173,8 +206,12 @@ const char* helpText() {
       "  status | monitor on|off     one status block / periodic status\n"
       "  rpm <v>                     target rotor RPM (closed loop)\n"
       "  motor on|off                motor enable (closed loop)\n"
-      "  duty <0..100> | duty auto   manual open-loop PWM for bring-up | back to closed loop\n"
+      "  pwm <0..255> | pwm auto     manual open-loop motor PWM (RPM is measured from the reed) | back to closed loop\n"
+      "  duty <0..100> | duty auto   same as pwm, in percent\n"
       "  scan [start|stop]           run one elevation sweep and keep its points\n"
+      "  scan free [deg]             endless scan at one elevation (move the hub by hand), end with 'scan stop'\n"
+      "  frame vehicle|room          points in the vehicle frame, or rotated by the MPU6050 attitude into a gravity-aligned room frame\n"
+      "  imu [status|cal|zero]       MPU6050: status | gyro bias calibration (keep still) | current heading becomes yaw 0\n"
       "  steps <deg> [<deg> ...]     elevation steps of the sweep (max 16)\n"
       "  dwell <revs>                revolutions per elevation step\n"
       "  elev <deg>                  hold a fixed elevation (no sweep)\n"

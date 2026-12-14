@@ -44,6 +44,20 @@ bool ScanEngine::startScan(int64_t now, bool sensorsOk, const char** why) {
   return true;
 }
 
+bool ScanEngine::startFreeScan(int64_t now, bool sensorsOk, float elevDeg, const char** why) {
+  const float savedStep = steps_[0];
+  const size_t savedN = nSteps_;
+  const uint32_t savedDwell = p_.dwellPulses;
+  steps_[0] = elevDeg;
+  nSteps_ = 1;
+  p_.dwellPulses = 2000000u;  // effectively endless: ended by stopScan()
+  const bool ok = startScan(now, sensorsOk, why);
+  steps_[0] = savedStep;  // the sweep keeps its own copy
+  nSteps_ = savedN;
+  p_.dwellPulses = savedDwell;
+  return ok;
+}
+
 void ScanEngine::stopScan(int64_t now) {
   if (state_ == State::Scanning) abort("stopped by user", now);
 }
@@ -97,15 +111,28 @@ void ScanEngine::onSample(const TofSample& s) {
   const Ray ray = makeRay(geom_, si, azimuthFor(si, ra), axis);
   float rangeM = ((float)s.rangeMm + geom_.rangeBiasMm[si]) * 0.001f;
   if (rangeM < 0.f) rangeM = 0.f;
-  const Vec3 p = pointAlongRay(ray, rangeM);
+  Vec3 p = pointAlongRay(ray, rangeM);
+  float azDeg = ray.azDeg, elDeg = ray.elDeg;
+  if (room_) {  // place the point with the base orientation at the sample's own time
+    Quat q;
+    if (!att_ || !att_->attitudeAt(s.tMidUs, q)) {
+      stats_.noAttitude++;
+      return;
+    }
+    p = qrotate(q, p);
+    const Vec3 d = qrotate(q, ray.dir);
+    azDeg = wrap360(atan2f(d.y, d.x) * kRadToDeg);
+    const float dz = d.z > 1.f ? 1.f : (d.z < -1.f ? -1.f : d.z);
+    elDeg = asinf(dz) * kRadToDeg;
+  }
 
   ScanPoint pt;
   pt.tUs = s.tMidUs;
   pt.x = p.x;
   pt.y = p.y;
   pt.z = p.z;
-  pt.azDeg = ray.azDeg;
-  pt.elDeg = ray.elDeg;
+  pt.azDeg = azDeg;
+  pt.elDeg = elDeg;
   // Broad observation region: FoV plus the arc swept while the sensor integrates.
   pt.azSpanDeg = p_.fovDeg + ra.omegaDps * p_.budgetUs * 1e-6f;
   pt.signalMcps = s.signalMcps;
@@ -116,6 +143,7 @@ void ScanEngine::onSample(const TofSample& s) {
   pt.valid = ok ? 1 : 0;
   pt.step = (uint8_t)(w.step < 0 ? 0 : w.step);
 
+  pt.inScan = (state_ == State::Scanning && w.sweep) ? 1 : 0;
   if (ok) {
     stats_.validTotal++;
     for (IPointSink* sink : sinks_) {

@@ -17,7 +17,7 @@ struct MotorParams {
   float searchStep = 0.05f;
   uint32_t stallMs = 3000;
   float minRpm = 20.f;
-  float maxRpm = 250.f;
+  float maxRpm = 350.f;
 };
 
 // Speed supervisor: start kick -> open-loop feed-forward (raising duty until pulses show up)

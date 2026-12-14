@@ -65,9 +65,9 @@ constexpr uint8_t  kMotorPwmBits = 10;
 constexpr int      kMotorLedcChannel = 0;
 constexpr float    kTargetRpm = 100.0f;         // default target (runtime: "rpm <value>")
 constexpr float    kMinTargetRpm = 20.0f;
-constexpr float    kMaxTargetRpm = 250.0f;
+constexpr float    kMaxTargetRpm = 350.0f;      // [CONFIRMED by owner] rotor reaches up to 350 RPM
 constexpr bool     kMotorAutostart = true;
-constexpr float    kFfDutyPerRpm = 1.0f / 200.0f; // [ASSUMED] 200 RPM <-> 100 % duty (no-load rating at 6 V)
+constexpr float    kFfDutyPerRpm = 1.0f / 350.0f; // [ASSUMED] 350 RPM <-> 100 % duty; open-loop start guess only, the PI loop corrects it
 constexpr float    kKp = 0.0020f;               // [ASSUMED] duty per RPM error - TUNE on the real motor
 constexpr float    kKi = 0.0030f;               // duty per (RPM*s)
 constexpr float    kIntegralLimit = 0.40f;      // +-duty
@@ -129,6 +129,25 @@ constexpr int      kAutoExport = 0;             // after a sweep: 0 none, 1 PLY,
 constexpr uint32_t kStatusPeriodMs = 500;
 constexpr bool     kStreamDefault = false;      // live @P/@S lines for the GUI (the GUI sends "stream on" itself)
 constexpr uint32_t kSerialBaud = 115200;        // ignored by native USB CDC
+
+// ---- MPU6050 attitude of the BASE (room-frame mode) ------------------------------------------
+// Mount the chip on the stationary base, NOT on the spinning rotor. It shares the ToF I2C bus.
+constexpr bool     kEnableImu = true;           // [ASSUMED] MPU6050 fitted; if missing the firmware reports it and goes on
+constexpr uint8_t  kImuAddr = 0x68;             // [ASSUMED] AD0 low (0x69 with AD0 high)
+constexpr uint32_t kImuPeriodUs = 5000;         // [ASSUMED] read at 200 Hz
+constexpr int      kImuGyroRangeDps = 500;      // 250 / 500 / 1000 / 2000 full scale
+constexpr int      kImuAccelRangeG = 4;         // 2 / 4 / 8 / 16 full scale
+constexpr uint8_t  kImuDlpf = 3;                // DLPF_CFG 3: about 42-44 Hz bandwidth, about 5 ms delay (datasheet)
+constexpr uint32_t kImuLatencyUs = 4800;        // filter delay subtracted from the sample time
+// Sensor axes -> vehicle axes (X fwd, Y left, Z up): v_vehicle = M * v_sensor.
+// [ASSUMED] identity: chip lying flat, component side up, X pointing forward, Y to the left.
+constexpr float    kImuMount[3][3] = {{1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 0.f, 1.f}};
+constexpr bool     kImuAutoCal = true;          // calibrate the gyro bias at boot (keep the hub still for ~1.5 s)
+constexpr int      kImuCalSamples = 300;
+constexpr float    kImuCalMaxRangeDps = 2.5f;   // reject the calibration if the gyro moved more than this
+constexpr float    kImuKp = 2.0f;               // Mahony gains
+constexpr float    kImuKi = 0.02f;
+constexpr float    kImuAccelGate = 0.25f;       // ignore the accelerometer when | |a| - 1 g | is larger
 
 // ---- Future Raspberry Pi link (binary point stream on UART1) ---------------------------------
 constexpr bool     kEnableUartStream = false;

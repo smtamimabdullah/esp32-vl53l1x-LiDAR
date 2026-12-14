@@ -21,6 +21,7 @@ class CloudExporter {
     float fovDeg = 27.f;
     float rpm = 0.f, targetRpm = 0.f;
     bool headingFlip = false;
+    bool roomFrame = false;
     int elevModel = 0;
     float stepsDeg[16] = {};
     int nSteps = 0;

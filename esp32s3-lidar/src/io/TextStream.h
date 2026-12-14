@@ -8,15 +8,17 @@ namespace lidar {
 
 // Machine readable lines for the live GUI (tools/lidar_live.html). They are plain text on the USB
 // serial port, one line each, so a normal serial monitor still shows them.
-//   @P,t_ms,x,y,z,sensor,range_mm,signal_mcps,ambient_mcps,step,az_deg,el_deg      (12 fields)
-//   @S,<status ...>                                                                   (48 fields)
+//   @P,t_ms,x,y,z,sensor,range_mm,signal_mcps,ambient_mcps,step,az_deg,el_deg,in_scan      (13 fields)
+//   @S,<status ...>                                                                   (59 fields)
 //     0 @S  1 t_s  2 rpm  3 target  4 duty%  5 pulses  6 revs  7 lock  8 motor  9 manual  10 flip  11 scan
 //     12 step  13 nSteps  14 cloud  15 cap  16 cloudValid  17 reedIsr  18 loopMaxUs
 //     19..27 sensor A: online range status signal ambient az el samples valid     28..36 sensor B: same
 //     37 tofMode(0 short,1 medium,2 long)  38 budget_ms  39 period_ms  40 dwell_revs  41 settle_ms  42 minSignal
 //     43 minRange_mm  44 maxRange_mm  45 sweepLoop  46 axisA_deg  47 axisB_deg
-constexpr int kPointLineFields = 12;
-constexpr int kStatusLineFields = 48;
+//     48 imuOnline  49 imuCal(0 never,1 running,2 ok,3 failed)  50 frameRoom  51..54 quaternion w x y z (body->room)
+//     55 roll_deg  56 pitch_deg  57 yaw_deg  58 imu_hz
+constexpr int kPointLineFields = 13;
+constexpr int kStatusLineFields = 59;
 
 struct TofSnapshot {
   bool online = false;
@@ -44,6 +46,12 @@ struct StatusSnapshot {
   uint32_t minRangeMm = 40, maxRangeMm = 3600;
   bool sweepLoop = false;
   float axisDeg[2] = {0.f, 0.f};
+  // MPU6050 attitude of the base
+  bool imuOnline = false;
+  int imuCal = 0;
+  bool frameRoom = false;
+  float q[4] = {1.f, 0.f, 0.f, 0.f};
+  float rollDeg = 0.f, pitchDeg = 0.f, yawDeg = 0.f, imuHz = 0.f;
 };
 
 // Both return the line length including '\n', or 0 if it did not fit.

@@ -1,6 +1,7 @@
 #pragma once
 #include <Arduino.h>
 
+#include "app/ImuHub.h"
 #include "app/Params.h"
 #include "control/MotorControl.h"
 #include "core/PointCloud.h"
@@ -43,6 +44,7 @@ class App {
   void execute(const lidar::Command& c, int64_t now);
   void startExport(lidar::CloudExporter::Format f);
   void i2cScan();
+  void imuCommand(int what, int64_t now);
 
   // output (never blocks, silent while a cloud export is streaming)
   bool canPrint(size_t n) const;
@@ -53,6 +55,7 @@ class App {
   drivers::MotorDriver motorDrv_;
   drivers::ServoActuator servo_;
   drivers::TofArray tof_;
+  ImuHub imu_;
   io::UartStream uart_;
   io::SerialStream stream_;
 
@@ -65,6 +68,7 @@ class App {
 
   // state
   bool sweepLoop_ = false;          // continuous elevation sweep (live 3D)
+  bool freeScan_ = false;           // endless single-elevation scan ("scan free")
   int64_t lastSweepTryUs_ = 0;
   bool manualDuty_ = false;
   float manualDutyValue_ = 0.f;

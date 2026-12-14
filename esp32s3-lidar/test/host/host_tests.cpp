@@ -10,6 +10,7 @@
 
 #include "config.h"
 #include "control/MotorControl.h"
+#include "core/AttitudeFilter.h"
 #include "core/Geometry.h"
 #include "core/PointCloud.h"
 #include "core/RotorTracker.h"
@@ -182,6 +183,8 @@ static void testTextStream() {
   CHECK(countFields(b, n) == kPointLineFields, "point fields %d", countFields(b, n));
   CHECK(strncmp(b, "@P,12345,1.234", 14) == 0 || strncmp(b, "@P,12345,1.235", 14) == 0, "point prefix %.20s", b);
   CHECK(formatPointLine(p, b, 20) == 0, "point overflow");
+  p.inScan = 1; n = formatPointLine(p, b, sizeof b);
+  CHECK(n > 3 && b[n - 3] == ',' && b[n - 2] == '1', "in_scan flag last field");
   StatusSnapshot s;
   s.motorState = "RUN"; s.scanState = "SCANNING"; s.tof[0].online = true; s.tof[0].hasAngle = true; s.tof[0].azDeg = 10.f;
   char sb[640];
@@ -191,8 +194,14 @@ static void testTextStream() {
   CHECK(formatStatusLine(s, sb, 100) == 0, "status overflow");
 }
 
-static void testEndToEnd(bool startOnOddPulse) {
-  printf("[end to end, first pulse %s]\n", startOnOddPulse ? "on the other magnet" : "on magnet 0");
+// truth attitude of the hub for the room-frame run: a yaw turn plus wobble in roll and pitch
+static Quat truthAtt(float tS) {
+  return qmul(qaxis(0, 0, 1, 40.f * tS * kDegToRad),
+              qmul(qaxis(0, 1, 0, -10.f * sinf(0.5f * tS) * kDegToRad), qaxis(1, 0, 0, 15.f * sinf(0.7f * tS) * kDegToRad)));
+}
+
+static void testEndToEnd(bool startOnOddPulse, bool room = false) {
+  printf("[end to end, first pulse %s%s]\n", startOnOddPulse ? "on the other magnet" : "on magnet 0", room ? ", ROOM frame" : "");
   const float rpm = 100.f, omega = rpm * 6.f;  // deg/s
   const float xmin = -1.0f, xmax = 3.0f, ymin = -1.5f, ymax = 1.5f;  // room, axis at the origin
   GeometryParams g;
@@ -211,6 +220,11 @@ static void testEndToEnd(bool startOnOddPulse) {
   eng.setSteps(steps, 3);
   LineSink sink;
   eng.addSink(&sink);
+  AttitudeBuffer ab;
+  if (room) {
+    eng.setAttitudeSource(&ab);
+    eng.setRoomFrame(true);
+  }
   int64_t nextStatus = 0;
 
   // truth: sensor A azimuth is (a0 + omega t). Pulses happen when a == 0 or 180 (mod 360).
@@ -239,6 +253,7 @@ static void testEndToEnd(bool startOnOddPulse) {
     lastPhase180 = ph;
     trk.update(tNow);
     elev.update(tNow);
+    if (room && tNow % 5000 == 0) ab.push(tNow, truthAtt((float)tNow * 1e-6f));  // 200 Hz IMU
 
     // ToF samples (each sensor free running); mid time = ready - budget/2
     for (int s = 0; s < 2; ++s) {
@@ -298,8 +313,10 @@ static void testEndToEnd(bool startOnOddPulse) {
   float maxErr = 0.f;
   for (size_t i = 0; i < cloud.size(); ++i) {
     const ScanPoint& p = cloud.at(i);
-    const float dxm = fminf(fabsf(p.x - xmin), fabsf(p.x - xmax));
-    const float dym = fminf(fabsf(p.y - ymin), fabsf(p.y - ymax));
+    Vec3 pv = {p.x, p.y, p.z};
+    if (room) pv = qrotate(qconj(truthAtt((float)p.tUs * 1e-6f)), pv);  // undo the hub attitude -> vehicle frame
+    const float dxm = fminf(fabsf(pv.x - xmin), fabsf(pv.x - xmax));
+    const float dym = fminf(fabsf(pv.y - ymin), fabsf(pv.y - ymax));
     const float err = fminf(dxm, dym);
     if (p.rangeMm < 3500) {
       if (err > maxErr) maxErr = err;
@@ -310,7 +327,11 @@ static void testEndToEnd(bool startOnOddPulse) {
     steps_seen[p.step % 3]++;
     // elevation of the point must match the step the servo was at
     const float expEl = steps[p.step];
-    if (fabsf(p.elDeg - expEl) > 0.5f) bad++;
+    if (!room && fabsf(p.elDeg - expEl) > 0.5f) bad++;
+    if (room) {  // direction must be unit-consistent with the point, and differ from the vehicle-frame one
+      const float r = sqrtf(p.x * p.x + p.y * p.y + (p.z - 0.1f) * (p.z - 0.1f));
+      if (r > 0.05f && fabsf(asinf((p.z - 0.1f) / r) * kRadToDeg - p.elDeg) > 0.6f) bad++;
+    }
   }
   printf("  max wall distance error %.1f mm, points off-wall/elev: %d, per step %d/%d/%d\n", maxErr * 1000, bad,
          steps_seen[0], steps_seen[1], steps_seen[2]);
@@ -335,7 +356,18 @@ static void testEndToEnd(bool startOnOddPulse) {
   float maxGap = 360.f - az[na - 1] + az[0];
   for (size_t i = 1; i < na; ++i) maxGap = fmaxf(maxGap, az[i] - az[i - 1]);
   printf("  azimuth coverage at 0 deg elevation: %zu points, largest gap between FoV centres %.1f deg (FoV 27)\n", na, maxGap);
-  CHECK(maxGap <= 27.f, "gap %f", maxGap);
+  if (!room) CHECK(maxGap <= 27.f, "gap %f", maxGap);
+
+  if (room) {  // no attitude available -> points are dropped, never stored in the wrong frame
+    const uint32_t before = eng.stats().noAttitude;
+    eng.setAttitudeSource(nullptr);
+    TofSample smp;
+    smp.sensor = 0; smp.tMidUs = tNow - 16500; smp.tReadyUs = tNow; smp.rangeMm = 1500; smp.status = 0; smp.valid = true; smp.signalMcps = 5.f;
+    const size_t n0 = cloud.size();
+    eng.onSample(smp);
+    CHECK(eng.stats().noAttitude == before + 1 && cloud.size() == n0, "room frame without attitude drops the point (%u)", eng.stats().noAttitude);
+    return;
+  }
 
   // exporters
   CloudExporter ex;
@@ -392,6 +424,23 @@ static void testParser() {
   CHECK(parseCommand("duty 35", c) && c.type == Command::Type::Duty && !c.flag && c.values[0] == 35.f, "duty");
   CHECK(parseCommand("duty auto", c) && c.type == Command::Type::Duty && c.flag, "duty auto");
   CHECK(parseCommand("duty 140", c) && c.type == Command::Type::Error, "duty range");
+  CHECK(parseCommand("pwm 255", c) && c.type == Command::Type::Duty && !c.flag && c.values[0] > 99.99f && c.values[0] < 100.01f, "pwm 255");
+  CHECK(parseCommand("pwm 0", c) && c.type == Command::Type::Duty && c.values[0] == 0.f, "pwm 0");
+  CHECK(parseCommand("pwm 128", c) && c.values[0] > 50.1f && c.values[0] < 50.3f, "pwm 128");
+  CHECK(parseCommand("pwm auto", c) && c.type == Command::Type::Duty && c.flag, "pwm auto");
+  CHECK(parseCommand("pwm 256", c) && c.type == Command::Type::Error, "pwm range");
+  CHECK(parseCommand("frame room", c) && c.type == Command::Type::Frame && c.flag, "frame room");
+  CHECK(parseCommand("frame vehicle", c) && c.type == Command::Type::Frame && !c.flag, "frame vehicle");
+  CHECK(parseCommand("frame x", c) && c.type == Command::Type::Error, "frame bad");
+  CHECK(parseCommand("imu", c) && c.type == Command::Type::Imu && c.values[0] == 0.f, "imu status");
+  CHECK(parseCommand("imu cal", c) && c.values[0] == 1.f, "imu cal");
+  CHECK(parseCommand("imu zero", c) && c.values[0] == 2.f, "imu zero");
+  CHECK(parseCommand("imu foo", c) && c.type == Command::Type::Error, "imu bad");
+  CHECK(parseCommand("scan free", c) && c.type == Command::Type::ScanStart && c.flag && c.values[0] == 0.f, "scan free");
+  CHECK(parseCommand("scan free 12.5", c) && c.flag && c.values[0] == 12.5f, "scan free deg");
+  CHECK(parseCommand("scan free 99", c) && c.type == Command::Type::Error, "scan free range");
+  CHECK(parseCommand("scan", c) && c.type == Command::Type::ScanStart && !c.flag, "scan plain");
+  CHECK(parseCommand("rpm 350", c) && c.type == Command::Type::Rpm && c.values[0] == 350.f, "rpm 350");
   CHECK(parseCommand("steps -12, 0 12", c) && c.type == Command::Type::Steps && c.nValues == 3 && c.values[0] == -12.f && c.values[2] == 12.f, "steps");
   CHECK(parseCommand("stream on", c) && c.type == Command::Type::Stream && c.flag, "stream on");
   CHECK(parseCommand("tofcfg short 20", c) && c.type == Command::Type::TofCfg && c.values[0] == 0.f && c.values[1] == 20.f && c.values[2] == 20.f, "tofcfg default period");
@@ -410,6 +459,118 @@ static void testParser() {
   CHECK(parseCommand("nonsense", c) && c.type == Command::Type::Error, "unknown");
 }
 
+static void testAttitude() {
+  printf("[attitude]\n");
+  // quaternion basics
+  Vec3 v = qrotate(qaxis(0, 0, 1, 90.f * kDegToRad), {1, 0, 0});
+  CHECK(fabsf(v.x) < 1e-5f && fabsf(v.y - 1.f) < 1e-5f, "yaw 90 maps X to Y (%f %f)", v.x, v.y);
+  float r, p, y;
+  qToEulerDeg(qaxis(0, 1, 0, -20.f * kDegToRad), &r, &p, &y);
+  CHECK(fabsf(p - 20.f) < 0.01f && fabsf(r) < 0.01f, "nose up is +pitch (%f)", p);
+  qToEulerDeg(qaxis(1, 0, 0, 25.f * kDegToRad), &r, &p, &y);
+  CHECK(fabsf(r - 25.f) < 0.01f, "left side up is +roll (%f)", r);
+  qToEulerDeg(qaxis(0, 0, 1, 70.f * kDegToRad), &r, &p, &y);
+  CHECK(fabsf(y - 70.f) < 0.01f, "yaw (%f)", y);
+
+  // init from gravity
+  AttitudeFilter f;
+  const float pr = 30.f * kDegToRad, rr = 20.f * kDegToRad;
+  CHECK(f.initFromAccel(sinf(pr), cosf(pr) * sinf(rr), cosf(pr) * cosf(rr)), "init");
+  qToEulerDeg(f.raw(), &r, &p, &y);
+  CHECK(fabsf(p - 30.f) < 0.05f && fabsf(r - 20.f) < 0.05f && fabsf(y) < 0.05f, "init attitude r%f p%f y%f", r, p, y);
+  CHECK(!f.initFromAccel(0.f, 0.f, 0.f), "reject zero gravity");
+
+  // pure gyro yaw: 90 deg/s for 1 s, level and still accelerometer
+  AttitudeFilter g;
+  g.initFromAccel(0, 0, 1);
+  for (int i = 0; i < 200; ++i) g.update(0.005f, 0, 0, 90.f * kDegToRad, 0, 0, 1);
+  qToEulerDeg(g.output(), &r, &p, &y);
+  CHECK(fabsf(y - 90.f) < 0.5f && fabsf(r) < 0.2f && fabsf(p) < 0.2f, "gyro yaw r%f p%f y%f", r, p, y);
+  g.zeroYaw();
+  qToEulerDeg(g.output(), &r, &p, &y);
+  CHECK(fabsf(y) < 0.05f, "zeroYaw (%f)", y);
+
+  // convergence: filter starts level, truth is tilted 20 deg roll / 15 deg pitch, no gyro
+  AttitudeFilter c;
+  c.initFromAccel(0, 0, 1);
+  const float tp = 15.f * kDegToRad, tr = 20.f * kDegToRad;
+  for (int i = 0; i < 1000; ++i) c.update(0.005f, 0, 0, 0, sinf(tp), cosf(tp) * sinf(tr), cosf(tp) * cosf(tr));
+  qToEulerDeg(c.raw(), &r, &p, &y);
+  CHECK(fabsf(r - 20.f) < 0.5f && fabsf(p - 15.f) < 0.5f, "gravity correction r%f p%f", r, p);
+
+  // tracking a moving truth with a gyro bias and acceleration noise: attitude error stays small
+  AttitudeParams ap;
+  AttitudeFilter t(ap);
+  Quat truth = qaxis(0, 1, 0, -10.f * kDegToRad);
+  t.initFromAccel(sinf(10.f * kDegToRad), 0, cosf(10.f * kDegToRad));
+  float maxErr = 0.f;
+  for (int i = 0; i < 4000; ++i) {  // 20 s at 200 Hz
+    const float ts = i * 0.005f;
+    const float wx = 40.f * kDegToRad * sinf(1.1f * ts), wy = 30.f * kDegToRad * cosf(0.8f * ts), wz = 25.f * kDegToRad;
+    const Quat d = qmul(truth, Quat{0, wx, wy, wz});
+    truth = qnormalize({truth.w + 0.5f * 0.005f * d.w, truth.x + 0.5f * 0.005f * d.x, truth.y + 0.5f * 0.005f * d.y, truth.z + 0.5f * 0.005f * d.z});
+    // up direction in the body frame = third row of R
+    const float ax = 2.f * (truth.x * truth.z - truth.w * truth.y), ay = 2.f * (truth.y * truth.z + truth.w * truth.x),
+                az = 1.f - 2.f * (truth.x * truth.x + truth.y * truth.y);
+    t.update(0.005f, wx + 0.3f * kDegToRad, wy - 0.2f * kDegToRad, wz + 0.1f * kDegToRad, ax, ay, az);
+    if (ts > 8.f) {  // after convergence, compare tilt (roll/pitch) only: yaw is expected to drift with the bias
+      float tr2, tp2, ty2, er, ep, ey;
+      qToEulerDeg(truth, &tr2, &tp2, &ty2);
+      qToEulerDeg(t.raw(), &er, &ep, &ey);
+      maxErr = fmaxf(maxErr, fmaxf(fabsf(er - tr2), fabsf(ep - tp2)));
+    }
+  }
+  CHECK(maxErr < 2.0f, "tilt error with gyro bias %f deg", maxErr);
+  printf("  max tilt error with a 0.3 deg/s gyro bias: %.2f deg\n", maxErr);
+
+  // acceleration gate: a 2 g shake must not be used as gravity
+  AttitudeFilter s;
+  s.initFromAccel(0, 0, 1);
+  s.update(0.005f, 0, 0, 0, 1.5f, 0.f, 1.5f);
+  CHECK(!s.lastAccelUsed(), "accel gate");
+
+  // gyro bias calibration
+  GyroBiasCal cal;
+  cal.begin(100, 2.f);
+  float gz[3] = {0.4f, -0.3f, 0.1f}, az2[3] = {0.f, 0.f, 1.f};
+  bool done = false;
+  for (int i = 0; i < 100; ++i) { gz[0] = 0.4f + 0.2f * ((i % 5) - 2) * 0.1f; done = cal.add(gz, az2); }
+  CHECK(done && cal.state() == 2 && fabsf(cal.biasDps()[0] - 0.4f) < 0.05f && fabsf(cal.biasDps()[1] + 0.3f) < 0.01f, "cal ok (%f)", cal.biasDps()[0]);
+  cal.begin(100, 2.f);
+  for (int i = 0; i < 100; ++i) { gz[0] = (i % 2) ? 5.f : -5.f; done = cal.add(gz, az2); }
+  CHECK(done && cal.state() == 3, "cal rejected when the gyro moved");
+
+  // history: interpolation, hold, limits, wrap-around
+  AttitudeBuffer b;
+  Quat q;
+  CHECK(!b.attitudeAt(0, q), "empty buffer");
+  b.push(0, qaxis(0, 0, 1, 0.f));
+  b.push(10000, qaxis(0, 0, 1, 10.f * kDegToRad));
+  b.push(20000, qaxis(0, 0, 1, 20.f * kDegToRad));
+  CHECK(b.attitudeAt(5000, q), "inside");
+  qToEulerDeg(q, nullptr, nullptr, &y);
+  CHECK(fabsf(y - 5.f) < 0.05f, "interpolated yaw %f", y);
+  CHECK(b.attitudeAt(25000, q), "hold newest");
+  qToEulerDeg(q, nullptr, nullptr, &y);
+  CHECK(fabsf(y - 20.f) < 0.05f, "held yaw %f", y);
+  CHECK(!b.attitudeAt(70000, q), "too new");
+  CHECK(!b.attitudeAt(-1, q), "too old");
+  for (int i = 0; i < 300; ++i) b.push(100000 + i * 5000, qaxis(0, 0, 1, (float)i * kDegToRad));
+  CHECK(b.size() == AttitudeBuffer::kCap, "ring full");
+  CHECK(!b.attitudeAt(50000, q), "dropped out of the ring");
+  CHECK(b.attitudeAt(100000 + 250 * 5000 + 2500, q), "recent after wrap");
+  qToEulerDeg(q, nullptr, nullptr, &y);
+  CHECK(fabsf(y - 250.5f + 360.f) < 0.1f || fabsf(y - 250.5f) < 0.1f, "wrap yaw %f", y);
+
+  // status line carries the IMU block
+  StatusSnapshot st;
+  st.motorState = "RUN"; st.imuOnline = true; st.imuCal = 2; st.frameRoom = true; st.rollDeg = -12.3f; st.pitchDeg = 4.f; st.yawDeg = 179.f;
+  char sb[768];
+  const size_t sn = formatStatusLine(st, sb, sizeof sb);
+  CHECK(sn > 0 && countFields(sb, sn) == kStatusLineFields, "status fields %d", countFields(sb, sn));
+  printf("  status line length %zu bytes\n", sn);
+}
+
 int main() {
   testParser();
   testTextStream();
@@ -418,6 +579,8 @@ int main() {
   testMotor();
   testEndToEnd(false);
   testEndToEnd(true);
+  testEndToEnd(false, true);
+  testAttitude();
   printf(g_fail ? "\n%d CHECK(S) FAILED\n" : "\nALL TESTS PASSED\n", g_fail);
   return g_fail ? 1 : 0;
 }

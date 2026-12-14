@@ -75,8 +75,9 @@ size_t CloudExporter::headerLine(size_t i, char* buf, size_t cap) const {
   if (i == 0) n = snprintf(buf, cap, "ply\n");
   else if (i == 1) n = snprintf(buf, cap, "format ascii 1.0\n");
   else if (i == 2)
-    n = snprintf(buf, cap, "comment scan %u: vehicle frame, X forward, Y left, Z up, metres\n",
-                 (unsigned)meta_.scanId);
+    n = snprintf(buf, cap, "comment scan %u: %s, X forward, Y left, Z up, metres\n", (unsigned)meta_.scanId,
+                 meta_.roomFrame ? "ROOM frame (gravity-aligned by the MPU6050, yaw 0 set by 'imu zero', yaw drifts)"
+                                 : "vehicle frame");
   else if (i == 3)
     n = snprintf(buf, cap, "comment rpm %.1f target %.1f, elevation model %s, steps_deg %s\n",
                  (double)meta_.rpm, (double)meta_.targetRpm,

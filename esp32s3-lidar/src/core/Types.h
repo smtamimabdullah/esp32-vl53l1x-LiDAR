@@ -33,6 +33,7 @@ struct ScanPoint {
   uint8_t status;         // VL53L1X range status
   uint8_t valid;          // 1 = usable measurement
   uint8_t step;           // elevation step index inside the sweep
+  uint8_t inScan = 0;     // 1 = this point is also stored in the scan cloud (sweep running)
 };
 
 }  // namespace lidar

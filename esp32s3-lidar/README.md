@@ -101,7 +101,8 @@ each ToF sample carries its own mid-integration timestamp and the rotor phase is
 | Command | Meaning |
 |---|---|
 | `status` / `monitor on\|off` | status block now / every 500 ms |
-| `rpm <v>` | target RPM (20..250), closed loop |
+| `rpm <v>` | target RPM (20..350), closed loop |
+| `pwm <0..255>` / `pwm auto` | manual open-loop motor PWM (same as `duty`, other scale); RPM is only measured from the reed. `auto` returns to closed loop |
 | `motor on\|off` | motor enable |
 | `duty <0..100>` / `duty auto` | manual open-loop PWM for bring-up / back to closed loop |
 | `scan` / `scan stop` | one elevation sweep, points stored in the cloud |
@@ -109,6 +110,9 @@ each ToF sample carries its own mid-integration timestamp and the rotor phase is
 | `dwell <revs>` | revolutions per elevation step |
 | `elev <deg>` | hold a fixed elevation (stops any sweep) |
 | `sweep on\|off` | continuous elevation sweeps, restarted automatically (live 3D) |
+| `frame vehicle\|room` | points in the hub's own frame (default), or rotated by the MPU6050 attitude into a gravity-aligned room frame. Refused while scanning or if the IMU is not ready; clears the stored cloud |
+| `imu [status\|cal\|zero]` | MPU6050 status / gyro bias calibration (hold still ~2 s) / current heading becomes yaw 0 |
+| `scan free [deg]` | endless scan at one elevation (default 0): move the hub by hand, end with `scan stop` |
 | `settle <ms>` | servo settle window per elevation step (0..5000) |
 | `tofcfg <short\|medium\|long> <budget_ms> [period_ms]` | ToF distance mode / timing budget / period, both sensors, full FoV kept. Min budget 20 ms (short), 33 ms (medium/long); period >= budget; refused while scanning |
 | `filter <min_mm> <max_mm> <min_signal_mcps>` | validity filter applied before points enter the cloud/stream |
@@ -197,16 +201,16 @@ both ToF sensors (status, distance, signal, ambient, azimuth/elevation), scan st
 and a console. **Download scan (from board)** saves the exported PLY, **Save live view as PLY** saves whatever is currently buffered (last 20000 points).
 
 Stream format (plain text, also visible in any serial monitor):
-`@P,t_ms,x,y,z,sensor,range_mm,signal,ambient,step,az,el` per valid point (about 60 per second) and one `@S,...` status line every 500 ms.
+`@P,t_ms,x,y,z,sensor,range_mm,signal,ambient,step,az,el,in_scan` per valid point (about 60 per second) and one `@S,...` status line every 500 ms.
 
 ### 10.1 Controls for tuning (v2)
 
-* **RPM slider** (20..250, sends `rpm N`, follows the board's target when you are not dragging). The N20 is rated 200 RPM unloaded, so the top end may not be reachable under load.
+* **Motor PWM slider** (0..255, sends `pwm N`). The RPM shown is measured from the reed switch (2 pulses per turn). The slider follows the board's duty when you are not dragging. An optional **Hold this RPM** box (20..350) switches back to closed loop.
 * **ToF settings:** mode, timing budget, period, valid range, minimum signal. Presets Fast / Balanced / Reach.
 * **Elevation:** hold slider (-45..45), sweep from/to/steps, revolutions per step, servo settle, **Continuous 3D sweep**. A red banner appears in Side/3D view when elevation is not changing.
 * **Metrics tab:** per-sensor sample rate and valid %, points/s, points per revolution, azimuth pitch, max azimuth gap, 5 degree-bin coverage, elevation layers and span, Z span, range sigma (last 100 readings per sensor, meaningful only for a static target), signal and ambient.
 * **Datasheet tab:** "Add to datasheet" stores the current window (2..20 s) with a note; rows persist in the browser and download as CSV.
-* **Auto test tab:** runs every RPM x mode x budget combination (period = budget) at the current fixed elevation, waits for lock, RPM within 4 percent and the new ToF setting, measures N seconds, appends one row each.
+* **Auto test tab:** runs every PWM x mode x budget combination (period = budget) at the current fixed elevation, waits for lock, a steady reed RPM (within 3 percent over 2 s) and the new ToF setting, measures N seconds, appends one row each.
 
 ### 10.2 Why a scan looks 2D, and what increases density
 
@@ -214,3 +218,30 @@ Stream format (plain text, also visible in any serial monitor):
 * An MPU6050 does not add vertical coverage. It could only measure the tilt (feedback / attitude compensation) and shares the I2C bus (address 0x68, no conflict with 0x30/0x31). It has no magnetometer, so it cannot resolve the 180 degree heading ambiguity either.
 * Azimuth pitch per sensor = 6 x RPM / sample_rate degrees (100 RPM at 30 Hz = 19.8 deg). Denser: lower RPM, shorter budget/period (min 20 ms short, 33 ms medium/long), more revolutions per elevation step, more elevation steps. Each costs scan time or range/accuracy, which is what the Auto test table measures.
 * `kMaxPoints` (4000 stored points per scan) is in `src/config.h`; the live view keeps up to 20000 in the browser independently.
+* **High RPM costs density.** Azimuth pitch is 6 x RPM / sample_rate: at 350 RPM and 30 Hz that is 70 degrees between samples per sensor (about 5 points per turn each), and the 33 ms integration smears over about 70 degrees. Use the PWM matrix to see where the useful limit is for your target density. `kFfDutyPerRpm` (350 RPM at 100 percent) is only the open-loop start guess in closed-loop mode; tune it and `kKp`/`kKi` on the real motor.
+* **Scan capture view (no fading):** the **Show** selector switches between *Live (fading)*, *Scan capture (stays)* and *Both*. The firmware now tags every `@P` point with an `in_scan` flag (13th field, 1 = stored in the scan cloud), so a capture holds exactly the scan's points and works even when the whole scan lasts less than one 500 ms status interval (at high RPM a 3-step scan can take about a second). Older 12-field firmware falls back to the status line. The capture never fades, and holds up to 60000 points. **Save capture as PLY** writes it; **Clear the capture when a new scan starts** is on by default (turn it off to accumulate several scans). With *Continuous 3D sweep* every sweep restarts the capture, so it shows the latest sweep. The authoritative per-scan file is still **Download scan (from board)**, which comes from the board's stored cloud and has no 0.5 s edge uncertainty.
+* **Capture scan button** (view bar): one click selects the capture view, empties it, sends `sweep off` and `scan`. If the board refuses (for example rotor not locked) the reason appears in the top-right message and the console.
+
+## 11. MPU6050 room-frame mode (rotate the hub by hand, capture the space around it)
+
+**What it does.** The MPU6050 measures the orientation of the hub. With `frame room` every ToF point is rotated by that orientation, interpolated to the point's own mid-integration time (IMU read at 200 Hz, 640 ms history), so points land in one fixed gravity-aligned frame. Rotating the whole hub in roll, pitch and yaw then paints the directions you sweep through. The orientation alone does not measure space; the lidar ranges do. The current vehicle-frame mode is unchanged and remains the default.
+
+**Wiring and mounting [ASSUMED, see `config.h`].** Same I2C bus as the ToF sensors (SDA GPIO4, SCL GPIO5), address 0x68 (AD0 low). Mount the chip on the stationary base, not on the rotor, otherwise gyro Z reads the rotor speed. `kImuMount` maps the chip's axes to the vehicle frame (X forward, Y left, Z up); the default is identity (chip flat, component side up, chip X forward). If the cloud rotates the wrong way when you tilt the hub, fix `kImuMount`, nothing else.
+
+**Procedure.**
+1. Power up with the hub still: the gyro bias is calibrated automatically (about 1.5 s). Repeat with `imu cal` if the temperature changed or it said FAILED.
+2. Point the hub where "forward" should be and run `imu zero`.
+3. `frame room`, spin up the rotor, then `scan free` (GUI: **Free capture**) and rotate the hub slowly around its own centre. End with `scan stop`. In the GUI, use the 3D tab and the Scan capture view.
+4. Slow rotation gives denser coverage: each sensor delivers about 30 points per second. The *Sphere cells hit* tile shows how many 15 degree cells of the sphere hold at least one point.
+
+**Limits (physics, not bugs).**
+* Roll and pitch stay accurate because gravity corrects them. Yaw is only the integrated gyro, so it drifts (no magnetometer): keep sweeps short and `imu zero` before each. A magnetometer would be needed to fix it.
+* Rotate on the spot. The IMU cannot measure position, so carrying the hub across the room smears the cloud.
+* Strong hand acceleration (|a| further than 0.25 g from 1 g) is ignored by the filter so it is not mistaken for gravity, which briefly leaves roll and pitch to the gyro.
+* The 180 degree magnet ambiguity of the rotor is not resolved by the IMU; use `flip` as before.
+* While the IMU is offline or calibrating, room-frame points are dropped (never stored in the wrong frame); `imu` shows the drop counter.
+
+**GUI.** The IMU card shows online state, calibration, roll/pitch/yaw and a live model of the hub, with the frame selector, **Calibrate gyro** and **Zero yaw**. In Demo mode three sliders (and Auto-rock) turn the simulated hub so the whole chain can be tried without hardware. The datasheet gets `sphere cells %` and `frame` columns.
+
+**Verification status.** Host tests cover the quaternion maths, filter convergence (0.34 degree tilt error with a 0.3 deg/s gyro bias), timestamp interpolation, calibration rejection, the room-frame transform in the full scan pipeline (points checked against room walls after undoing a moving attitude) and the dropped-points behaviour. The driver was compiled against Arduino stubs only: it has not run on a real MPU6050, so check `imu` after flashing (WHO_AM_I must read 0x68, rate near 200 Hz).
+

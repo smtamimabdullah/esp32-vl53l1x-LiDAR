@@ -1,6 +1,7 @@
 #pragma once
 #include "core/Geometry.h"
 #include "core/PointCloud.h"
+#include "core/Quat.h"
 #include "core/RotorTracker.h"
 #include "core/Types.h"
 #include "scan/ElevationScanner.h"
@@ -27,7 +28,7 @@ struct ScanParams {
 
 struct ScanStats {
   uint32_t samples = 0, invalid = 0, noLock = 0, noElevWindow = 0;
-  uint32_t validTotal = 0, cloudFull = 0;
+  uint32_t validTotal = 0, cloudFull = 0, noAttitude = 0;
 };
 
 // Fuses ToF samples + rotor phase + elevation into vehicle-frame points.
@@ -55,7 +56,14 @@ class ScanEngine {
   const ScanParams& params() const { return p_; }
 
   bool startScan(int64_t nowUs, bool sensorsOk, const char** whyNot);
+  // One elevation, no end: collects until stopScan(). For hand-moved scanning in the room frame.
+  bool startFreeScan(int64_t nowUs, bool sensorsOk, float elevDeg, const char** whyNot);
   void stopScan(int64_t nowUs);
+
+  // Room frame: every point is rotated by the base orientation (IMU) at its own mid-integration time.
+  void setAttitudeSource(const IAttitudeSource* a) { att_ = a; }
+  void setRoomFrame(bool on) { room_ = on; }
+  bool roomFrame() const { return room_; }
 
   void onPulse(const PulseEvent& ev);           // from the rotor tracker
   void onSample(const TofSample& s);            // from the ToF driver
@@ -94,6 +102,8 @@ class ScanEngine {
   Event event_ = Event::None;
   const char* abortReason_ = "";
   bool flip_ = false;
+  bool room_ = false;
+  const IAttitudeSource* att_ = nullptr;
   uint32_t scanId_ = 0;
   ScanStats stats_;
 };

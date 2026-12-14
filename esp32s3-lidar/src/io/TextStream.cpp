@@ -5,10 +5,10 @@
 namespace lidar {
 
 size_t formatPointLine(const ScanPoint& p, char* buf, size_t cap) {
-  const int n = snprintf(buf, cap, "@P,%ld,%.3f,%.3f,%.3f,%u,%u,%.2f,%.2f,%u,%.1f,%.1f\n", (long)(p.tUs / 1000),
+  const int n = snprintf(buf, cap, "@P,%ld,%.3f,%.3f,%.3f,%u,%u,%.2f,%.2f,%u,%.1f,%.1f,%u\n", (long)(p.tUs / 1000),
                          (double)p.x, (double)p.y, (double)p.z, (unsigned)p.sensor, (unsigned)p.rangeMm,
                          (double)p.signalMcps, (double)p.ambientMcps, (unsigned)p.step, (double)p.azDeg,
-                         (double)p.elDeg);
+                         (double)p.elDeg, (unsigned)p.inScan);
   return (n > 0 && (size_t)n < cap) ? (size_t)n : 0;
 }
 
@@ -41,6 +41,11 @@ size_t formatStatusLine(const StatusSnapshot& s, char* buf, size_t cap) {
                (unsigned long)s.budgetMs, (unsigned long)s.periodMs, (unsigned long)s.dwellRevs,
                (unsigned long)s.settleMs, (double)s.minSignalMcps, (unsigned long)s.minRangeMm,
                (unsigned long)s.maxRangeMm, s.sweepLoop ? 1 : 0, (double)s.axisDeg[0], (double)s.axisDeg[1]);
+  if (w < 0 || (size_t)w >= cap - n) return 0;
+  n += (size_t)w;
+  w = snprintf(buf + n, cap - n, ",%d,%d,%d,%.4f,%.4f,%.4f,%.4f,%.1f,%.1f,%.1f,%.0f", s.imuOnline ? 1 : 0, s.imuCal,
+               s.frameRoom ? 1 : 0, (double)s.q[0], (double)s.q[1], (double)s.q[2], (double)s.q[3],
+               (double)s.rollDeg, (double)s.pitchDeg, (double)s.yawDeg, (double)s.imuHz);
   if (w < 0 || (size_t)w >= cap - n) return 0;
   n += (size_t)w;
   if (n + 2 > cap) return 0;

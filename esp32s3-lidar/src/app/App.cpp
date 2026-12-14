@@ -58,6 +58,7 @@ void App::begin() {
   servo_.begin(cfg::kIdleElevationDeg * cfg::kAxisStepGain[0] + cfg::kAxisOffsetDeg[0],
                cfg::kIdleElevationDeg * cfg::kAxisStepGain[1] + cfg::kAxisOffsetDeg[1]);
   cloud_.begin(cfg::kMaxPoints);
+  engine_.setAttitudeSource(imu_.source());
   engine_.setSteps(cfg::kDefaultElevStepsDeg, cfg::kNumDefaultElevSteps);
   uart_.begin(cfg::kPinUartTx, cfg::kPinUartRx, cfg::kUartBaud, cfg::kEnableUartStream);
   engine_.addSink(&uart_);
@@ -72,6 +73,14 @@ void App::begin() {
         tof_.online(i) ? "online" : "OFFLINE", cfg::kTofAddr[i], (double)cfg::kTofFovDeg, cfg::kTofDistanceMode,
         (unsigned)(cfg::kTofTimingBudgetUs / 1000));
   }
+  imu_.begin(Wire, now);
+  if (!cfg::kEnableImu) say("IMU: disabled in config.h");
+  else if (imu_.online())
+    say("IMU: MPU6050 online at 0x%02X%s (needed for 'frame room')", cfg::kImuAddr,
+        cfg::kImuAutoCal ? ", calibrating gyro bias: keep the hub still for 2 s" : "");
+  else
+    say("IMU: MPU6050 not found at 0x%02X (WHO_AM_I 0x%02X, expected 0x68) - 'frame room' unavailable, retrying",
+        cfg::kImuAddr, imu_.driver().whoAmI());
   say("cloud capacity %u points, %u elevation steps, servos %s", (unsigned)cloud_.capacity(),
       (unsigned)engine_.stepCount(), cfg::kEnableServos ? "on" : "off");
 
@@ -102,7 +111,7 @@ void App::pumpTof(int64_t now) {
 
 void App::runMotor(int64_t now) {
   const bool valid = tracker_.rpmValid(now);
-  motor_.tick(now, valid, tracker_.rpmFiltered(), newRpmSample_);
+  if (!manualDuty_) motor_.tick(now, valid, tracker_.rpmFiltered(), newRpmSample_);  // manual PWM bypasses the speed loop
   newRpmSample_ = false;
   motorDrv_.setDuty(manualDuty_ ? manualDutyValue_ : motor_.duty());
   if (motor_.state() != lastMotorState_) {
@@ -118,7 +127,10 @@ void App::handleScanEvents(int64_t now) {
   const ScanEngine::Event ev = engine_.takeEvent();
   if (ev == ScanEngine::Event::Started) {
     scanStartUs_ = now;
-    if (!sweepLoop_)
+    if (freeScan_)
+      say("FREE SCAN #%u started (frame %s): move the hub, 'scan stop' ends it", (unsigned)engine_.scanId(),
+          engine_.roomFrame() ? "room" : "vehicle");
+    else if (!sweepLoop_)
       say("SCAN #%u started: %u steps x %u rev, %.1f RPM", (unsigned)engine_.scanId(), (unsigned)engine_.stepCount(),
           (unsigned)(engine_.dwellPulses() / 2), (double)tracker_.rpmFiltered());
   } else if (ev == ScanEngine::Event::Complete) {
@@ -131,6 +143,7 @@ void App::handleScanEvents(int64_t now) {
       else if (cfg::kAutoExport == 3) startExport(CloudExporter::Format::Xyz);
     }
   } else if (ev == ScanEngine::Event::Aborted) {
+    freeScan_ = false;
     say("SCAN aborted: %s (%u points kept)", engine_.abortReason(), (unsigned)cloud_.size());
   }
   // Continuous sweep: keep tilting through the elevation steps so the live view builds a 3D cloud.
@@ -163,6 +176,7 @@ void App::startExport(CloudExporter::Format f) {
   m.rpm = tracker_.rpmFiltered();
   m.targetRpm = motor_.target();
   m.headingFlip = engine_.headingFlipped();
+  m.roomFrame = engine_.roomFrame();
   m.elevModel = cfg::kElevationModel;
   m.nSteps = (int)engine_.stepCount();
   for (int i = 0; i < m.nSteps && i < 16; ++i) m.stepsDeg[i] = engine_.steps()[i];
@@ -200,6 +214,34 @@ void App::i2cScan() {
   say("%s", buf);
 }
 
+void App::imuCommand(int what, int64_t now) {
+  (void)now;
+  if (!cfg::kEnableImu) { say("imu: disabled in config.h"); return; }
+  if (what == 1) {
+    if (!imu_.online()) { say("imu cal: IMU offline"); return; }
+    if (engine_.state() == ScanEngine::State::Scanning) { say("imu cal refused: stop the scan first"); return; }
+    imu_.startCal();
+    say("imu cal: keep the hub completely still for 2 s ...");
+    return;
+  }
+  if (what == 2) {
+    if (!imu_.ready()) { say("imu zero: IMU not ready"); return; }
+    imu_.zeroYaw();
+    say("imu zero: current heading is now yaw 0 deg");
+    return;
+  }
+  const lidar::Quat q = imu_.attitude();
+  float roll, pitch, yaw;
+  lidar::qToEulerDeg(q, &roll, &pitch, &yaw);
+  const char* cs = imu_.calState() == 2 ? "ok" : imu_.calState() == 1 ? "running" : imu_.calState() == 3 ? "FAILED (moved)" : "not done";
+  say("IMU %s, WHO_AM_I 0x%02X, %.0f Hz, reads %lu errors %lu | bias cal %s (%.2f %.2f %.2f dps) | |a| %.2f g",
+      imu_.online() ? "online" : "OFFLINE", imu_.driver().whoAmI(), (double)imu_.rateHz(),
+      (unsigned long)imu_.driver().reads(), (unsigned long)imu_.driver().errors(), cs, (double)imu_.biasDps()[0],
+      (double)imu_.biasDps()[1], (double)imu_.biasDps()[2], (double)imu_.accelNorm());
+  say("attitude roll %.1f pitch %.1f yaw %.1f deg | frame %s | points dropped for missing attitude %lu", (double)roll,
+      (double)pitch, (double)yaw, engine_.roomFrame() ? "room" : "vehicle", (unsigned long)engine_.stats().noAttitude);
+}
+
 void App::execute(const Command& c, int64_t now) {
   using T = Command::Type;
   switch (c.type) {
@@ -218,23 +260,42 @@ void App::execute(const Command& c, int64_t now) {
     case T::Duty:
       if (c.flag) {
         manualDuty_ = false;
-        say("duty: back to closed loop");
+        motor_.enable(true, now);  // restart the supervisor from a known state
+        say("duty: back to closed loop (target %.1f RPM)", (double)motor_.target());
       } else {
         manualDuty_ = true;
         manualDutyValue_ = c.values[0] / 100.f;
-        say("duty: MANUAL open loop %.1f %%", (double)c.values[0]);
+        say("PWM: MANUAL open loop %.0f / 255 (%.1f %%), RPM is measured from the reed", (double)(c.values[0] * 2.55f),
+            (double)c.values[0]);
       }
       break;
     case T::ScanStart: {
       if (exporter_.active()) { say("scan: wait for the export to finish"); break; }
       const char* why = nullptr;
-      if (!engine_.startScan(now, tof_.allOnline(), &why)) say("scan refused: %s", why ? why : "?");
+      if (engine_.roomFrame() && !imu_.ready()) { say("scan refused: room frame needs a ready IMU ('imu' for details)"); break; }
+      freeScan_ = c.flag;
+      const bool ok = c.flag ? engine_.startFreeScan(now, tof_.allOnline(), c.values[0], &why)
+                             : engine_.startScan(now, tof_.allOnline(), &why);
+      if (!ok) { freeScan_ = false; say("scan refused: %s", why ? why : "?"); }
       break;
     }
     case T::ScanStop:
       sweepLoop_ = false;
       engine_.stopScan(now);
+      freeScan_ = false;
       break;
+    case T::Frame:
+      if (engine_.state() == ScanEngine::State::Scanning) { say("frame refused: stop the scan first"); break; }
+      if (c.flag && !imu_.ready()) {
+        say("frame room refused: IMU %s", !imu_.online() ? "offline (check wiring, try 'i2c' and 'imu')" : "still calibrating, wait 2 s");
+        break;
+      }
+      engine_.setRoomFrame(c.flag);
+      cloud_.clear();
+      say("frame = %s%s (stored cloud cleared)", c.flag ? "ROOM (gravity aligned)" : "vehicle",
+          c.flag && imu_.calState() != 2 ? "; gyro bias NOT calibrated, run 'imu cal' with the hub still" : "");
+      break;
+    case T::Imu: imuCommand((int)c.values[0], now); break;
     case T::Steps: {
       if (c.nValues < 1 || c.nValues > (int)ScanEngine::kMaxSteps) { say("steps: 1..%u values", (unsigned)ScanEngine::kMaxSteps); break; }
       engine_.setSteps(c.values, (size_t)c.nValues);
@@ -402,7 +463,14 @@ void App::emitStatusLine(int64_t now) {
   s.sweepLoop = sweepLoop_;
   s.axisDeg[0] = elev_.axisDeg(0);
   s.axisDeg[1] = elev_.axisDeg(1);
-  char buf[640];
+  s.imuOnline = imu_.online();
+  s.imuCal = imu_.calState();
+  s.frameRoom = engine_.roomFrame();
+  const lidar::Quat aq = imu_.attitude();
+  s.q[0] = aq.w; s.q[1] = aq.x; s.q[2] = aq.y; s.q[3] = aq.z;
+  lidar::qToEulerDeg(aq, &s.rollDeg, &s.pitchDeg, &s.yawDeg);
+  s.imuHz = imu_.rateHz();
+  char buf[768];
   const size_t n = lidar::formatStatusLine(s, buf, sizeof(buf));
   if (n > 0 && canPrint(n)) Serial.write((const uint8_t*)buf, n);
 }
@@ -415,6 +483,7 @@ void App::update() {
   if (dt > 0 && (uint32_t)dt > maxLoopUs_) maxLoopUs_ = (uint32_t)dt;
 
   pumpReed(now);            // 1) timestamped reed pulses first: rotor phase must be current
+  imu_.update(now);         //    base attitude history (room-frame mode)
   elev_.update(now);        // 2) servo slew / settling state machine
   pumpTof(now);             // 3) ToF samples are fused with the phase interpolated at their own timestamp
   runMotor(now);            // 4) speed control
